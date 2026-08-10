@@ -158,6 +158,7 @@ import {
 import { ProjectFavicon } from "./ProjectFavicon";
 import { ProviderInstanceIcon } from "./chat/ProviderInstanceIcon";
 import { EnvironmentMarker } from "./sidebar/EnvironmentMarker";
+import { EnvironmentProjectIdentity } from "./sidebar/EnvironmentProjectIdentity";
 import {
   buildEnvironmentMarkerColorMenuItem,
   resolveEnvironmentMarkerColorMenuSelection,
@@ -1484,6 +1485,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: {
                   environmentId={thread.environmentId}
                   environmentLabel={props.environmentLabel}
                   isCurrentEnvironment={isCurrentEnvironment}
+                  showSwatch={false}
                 />
                 {driverKind ? (
                   <span className="inline-flex shrink-0 items-center opacity-60">
@@ -3475,18 +3477,21 @@ export default function Sidebar() {
                     }
                   >
                     {scopedProjectGroup ? (
-                      <ProjectFavicon
+                      <EnvironmentProjectIdentity
                         environmentId={scopedProjectGroup.environmentId}
                         cwd={scopedProjectGroup.workspaceRoot}
                         faviconPath={scopedProjectGroup.faviconPath}
-                        className="size-4 shrink-0"
+                        label={scopedProjectGroup.displayName}
+                        className="flex-1"
+                        iconClassName="size-4 shrink-0"
+                        labelClassName="text-sm"
                       />
                     ) : (
-                      <FolderIcon className="size-4 shrink-0" />
+                      <>
+                        <FolderIcon className="size-4 shrink-0" />
+                        <span className="min-w-0 flex-1 truncate">All projects</span>
+                      </>
                     )}
-                    <span className="min-w-0 flex-1 truncate">
-                      {scopedProjectGroup?.displayName ?? "All projects"}
-                    </span>
                     <ChevronDownIcon className="-mr-px size-4 shrink-0" />
                   </MenuTrigger>
                   <MenuPopup align="start" className="w-(--anchor-width)">
@@ -3513,13 +3518,15 @@ export default function Sidebar() {
                             closeOnClick
                             className="h-8 min-h-8 px-1 py-0 text-sm font-medium [&>span:last-child]:flex [&>span:last-child]:min-w-0 [&>span:last-child]:items-center [&>span:last-child]:gap-2"
                           >
-                            <ProjectFavicon
+                            <EnvironmentProjectIdentity
                               environmentId={project.environmentId}
                               cwd={project.workspaceRoot}
                               faviconPath={project.faviconPath}
-                              className="size-4 shrink-0"
+                              label={project.displayName}
+                              className="flex-1"
+                              iconClassName="size-4 shrink-0"
+                              labelClassName="text-sm"
                             />
-                            <span className="min-w-0 truncate text-sm">{project.displayName}</span>
                             <button
                               type="button"
                               aria-label={`Project settings for ${project.displayName}`}

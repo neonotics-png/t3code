@@ -11,6 +11,7 @@ export function EnvironmentMarker(props: {
   environmentLabel: string | null;
   isCurrentEnvironment: boolean;
   compact?: boolean;
+  showSwatch?: boolean;
   className?: string;
 }) {
   const label = resolveEnvironmentMarkerLabel(props.environmentLabel, props.isCurrentEnvironment);
@@ -32,11 +33,13 @@ export function EnvironmentMarker(props: {
         props.className,
       )}
     >
-      <span
-        aria-hidden
-        className="size-2.5 shrink-0 rounded-full ring-1 ring-black/10 ring-inset dark:ring-white/20"
-        style={{ backgroundColor: color }}
-      />
+      {props.showSwatch === false ? null : (
+        <span
+          aria-hidden
+          className="size-2.5 shrink-0 rounded-full ring-1 ring-black/10 ring-inset dark:ring-white/20"
+          style={{ backgroundColor: color }}
+        />
+      )}
       {props.compact ? null : <span className="max-w-24 truncate">{label}</span>}
     </span>
   );

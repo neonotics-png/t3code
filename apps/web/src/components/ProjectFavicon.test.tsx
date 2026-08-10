@@ -1,4 +1,4 @@
-import type { ComponentType, Dispatch, ReactElement, SetStateAction } from "react";
+import type { ComponentType, CSSProperties, Dispatch, ReactElement, SetStateAction } from "react";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { EnvironmentId } from "@t3tools/contracts";
 
@@ -106,6 +106,25 @@ function renderImage(
 describe("ProjectFavicon", () => {
   beforeEach(() => {
     hooks.reset();
+    testState.faviconUrl = "https://environment.test/api/assets/token-a/v1-20-favicon.svg";
+  });
+
+  it("applies the machine color to the fallback folder", () => {
+    testState.faviconUrl = "https://environment.test/api/assets/token-a/project-favicon-missing";
+    const fallback = ProjectFavicon({
+      environmentId: "environment-test" as EnvironmentId,
+      cwd: "/workspace-test",
+      fallbackColor: "#a855f7",
+    }) as ReactElement<{
+      readonly className?: string | undefined;
+      readonly color?: string | undefined;
+      readonly icon: ComponentType<{ className?: string; style?: CSSProperties }>;
+    }>;
+    const renderFallback = fallback.type as (props: typeof fallback.props) => ReactElement<{
+      readonly style?: CSSProperties;
+    }>;
+
+    expect(renderFallback(fallback.props).props.style).toEqual({ color: "#a855f7" });
   });
 
   it("falls back when the displayed favicon fails without discarding a valid older image early", () => {

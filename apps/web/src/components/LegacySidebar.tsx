@@ -21,7 +21,6 @@ import {
   ThreadStatusLabel,
   ThreadWorktreeIndicator,
 } from "./ThreadStatusIndicators";
-import { ProjectFavicon } from "./ProjectFavicon";
 import { useAtomValue } from "@effect/atom-react";
 import { autoAnimate } from "@formkit/auto-animate";
 import React, { useCallback, useEffect, memo, useMemo, useRef, useState } from "react";
@@ -189,6 +188,7 @@ import {
 import { sortThreads } from "../lib/threadSort";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { EnvironmentMarker } from "./sidebar/EnvironmentMarker";
+import { EnvironmentProjectIdentity } from "./sidebar/EnvironmentProjectIdentity";
 import {
   buildEnvironmentMarkerColorMenuItem,
   resolveEnvironmentMarkerColorMenuSelection,
@@ -2410,21 +2410,19 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
               }`}
             />
           )}
-          <ProjectFavicon
+          <EnvironmentProjectIdentity
             environmentId={project.environmentId}
             cwd={project.workspaceRoot}
             faviconPath={project.faviconPath}
+            label={project.displayName}
+            className="flex-1"
+            labelClassName="text-sm font-medium"
           />
-          <span className="flex min-w-0 flex-1 items-center gap-2">
-            <span className="truncate text-sm font-medium text-sidebar-foreground/90">
-              {project.displayName}
+          {project.groupedProjectCount > 1 ? (
+            <span className="shrink-0 text-secondary-label text-[10px]">
+              {project.groupedProjectCount} projects
             </span>
-            {project.groupedProjectCount > 1 ? (
-              <span className="shrink-0 text-secondary-label text-[10px]">
-                {project.groupedProjectCount} projects
-              </span>
-            ) : null}
-          </span>
+          ) : null}
         </SidebarMenuButton>
         {/* Environment badge – visible by default, crossfades with the
             "new thread" button on hover using the same pointer-events +

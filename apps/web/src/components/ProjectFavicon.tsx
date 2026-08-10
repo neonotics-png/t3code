@@ -4,7 +4,7 @@ import {
   isProjectFaviconFallbackUrl,
 } from "@t3tools/shared/projectFavicon";
 import { FolderIcon } from "lucide-react";
-import type { ComponentType } from "react";
+import type { ComponentType, CSSProperties } from "react";
 import { useState } from "react";
 import { useAssetUrlState } from "../assets/assetUrls";
 import { cn } from "~/lib/utils";
@@ -16,14 +16,21 @@ export function ProjectFavicon(input: {
   cwd: string;
   faviconPath?: string | null | undefined;
   className?: string | undefined;
-  fallbackIcon?: ComponentType<{ className?: string }>;
+  fallbackColor?: string | undefined;
+  fallbackIcon?: ComponentType<{ className?: string; style?: CSSProperties }>;
 }) {
   const state = useProjectFaviconAsset(input);
   const src = state._tag === "Success" ? state.url : null;
   const FallbackIcon = input.fallbackIcon ?? FolderIcon;
 
   if (!src || isProjectFaviconFallbackUrl(src)) {
-    return <ProjectFaviconFallback className={input.className} icon={FallbackIcon} />;
+    return (
+      <ProjectFaviconFallback
+        className={input.className}
+        color={input.fallbackColor}
+        icon={FallbackIcon}
+      />
+    );
   }
 
   const cacheKey = getProjectFaviconCacheKey(input.environmentId, input.cwd, src);
@@ -34,6 +41,7 @@ export function ProjectFavicon(input: {
       cacheKey={cacheKey}
       src={src}
       className={input.className}
+      fallbackColor={input.fallbackColor}
       fallbackIcon={FallbackIcon}
     />
   );
@@ -53,24 +61,33 @@ export function useProjectFaviconAsset(input: {
 
 function ProjectFaviconFallback({
   className,
+  color,
   icon: Icon,
 }: {
   readonly className?: string | undefined;
-  readonly icon: ComponentType<{ className?: string }>;
+  readonly color?: string | undefined;
+  readonly icon: ComponentType<{ className?: string; style?: CSSProperties }>;
 }) {
-  return <Icon className={cn("size-3.5 shrink-0 text-icon-muted", className)} />;
+  return (
+    <Icon
+      className={cn("size-3.5 shrink-0 text-icon-muted", className)}
+      {...(color ? { style: { color } } : {})}
+    />
+  );
 }
 
 function ProjectFaviconImage({
   cacheKey,
   src,
   className,
+  fallbackColor,
   fallbackIcon: FallbackIcon,
 }: {
   readonly cacheKey: string;
   readonly src: string;
   readonly className?: string | undefined;
-  readonly fallbackIcon: ComponentType<{ className?: string }>;
+  readonly fallbackColor?: string | undefined;
+  readonly fallbackIcon: ComponentType<{ className?: string; style?: CSSProperties }>;
 }) {
   const [displayedSrc, setDisplayedSrc] = useState<string | null>(
     () => loadedProjectFaviconSrcs.get(cacheKey) ?? null,
@@ -86,7 +103,7 @@ function ProjectFaviconImage({
   return (
     <>
       {displayedSrc === null ? (
-        <ProjectFaviconFallback className={className} icon={FallbackIcon} />
+        <ProjectFaviconFallback className={className} color={fallbackColor} icon={FallbackIcon} />
       ) : null}
       {displayedSrc ? (
         <img
