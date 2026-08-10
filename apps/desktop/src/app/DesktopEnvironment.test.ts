@@ -98,6 +98,27 @@ describe("DesktopEnvironment", () => {
     }),
   );
 
+  it.effect("brands Side builds separately while preserving production state", () =>
+    Effect.gen(function* () {
+      const environment = yield* makeEnvironment({
+        buildVariant: "side",
+        isPackaged: true,
+      });
+
+      assert.equal(environment.buildVariant, "side");
+      assert.deepStrictEqual(environment.branding, {
+        baseName: "T3 Code",
+        stageLabel: "Side",
+        displayName: "T3 Code /side",
+      });
+      assert.equal(environment.appUserModelId, "com.neonotics.t3codeside");
+      assert.equal(environment.userDataDirName, "t3code");
+      assert.equal(environment.stateDir, "/Users/alice/.t3/userdata");
+      assert.equal(environment.linuxDesktopEntryName, "t3code-side.desktop");
+      assert.equal(environment.linuxWmClass, "t3code-side");
+    }),
+  );
+
   it.effect("keeps implicit development state separate from production state", () =>
     Effect.gen(function* () {
       const development = yield* makeEnvironment(

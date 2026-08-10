@@ -188,6 +188,7 @@ import {
 } from "./Sidebar.logic";
 import { sortThreads } from "../lib/threadSort";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
+import { EnvironmentMarker } from "./sidebar/EnvironmentMarker";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useIsMobile } from "~/hooks/useMediaQuery";
 import { CommandDialogTrigger } from "./ui/command";
@@ -397,6 +398,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const isRemoteThread =
     primaryEnvironmentId !== null && thread.environmentId !== primaryEnvironmentId;
+  const isCurrentEnvironment =
+    primaryEnvironmentId === null || thread.environmentId === primaryEnvironmentId;
   const remoteEnvLabel = environment?.label ?? null;
   // A desktop-local secondary backend (e.g. the WSL backend) shows up as a
   // bearer environment whose connection id is prefixed "local:". It runs on the
@@ -697,6 +700,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         onContextMenu={handleRowContextMenu}
       >
         <div className="flex min-w-0 flex-1 items-center gap-1.5 text-left">
+          <EnvironmentMarker
+            environmentId={thread.environmentId}
+            environmentLabel={remoteEnvLabel}
+            isCurrentEnvironment={isCurrentEnvironment}
+            compact
+          />
           {prStatus && (
             <Tooltip>
               <TooltipTrigger

@@ -9,6 +9,10 @@ import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import rootPackageJson from "../package.json" with { type: "json" };
 import desktopPackageJson from "../apps/desktop/package.json" with { type: "json" };
 import serverPackageJson from "../apps/server/package.json" with { type: "json" };
+import {
+  resolveDesktopBuildVariant,
+  type DesktopBuildVariant,
+} from "../apps/desktop/src/app/DesktopBuildVariant.ts";
 
 import { applyWebBrandAssets } from "./apply-web-brand-assets.ts";
 import {
@@ -35,7 +39,8 @@ import { Command, Flag } from "effect/unstable/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process";
 
 const LINUX_ICON_SIZES = [16, 22, 24, 32, 48, 64, 128, 256, 512] as const;
-const DESKTOP_APP_ID = "com.t3tools.t3code";
+const STANDARD_DESKTOP_APP_ID = "com.t3tools.t3code";
+const SIDE_DESKTOP_APP_ID = "com.neonotics.t3codeside";
 const APPLE_TEAM_ID_PATTERN = /^[A-Z0-9]{10}$/u;
 
 const BuildPlatform = Schema.Literals(["mac", "linux", "win"]);
@@ -145,6 +150,7 @@ interface BuildCliInput {
   readonly mockUpdates: Option.Option<boolean>;
   readonly mockUpdateServerPort: Option.Option<number>;
   readonly wslPrebuild: Option.Option<string>;
+  readonly variant?: Option.Option<DesktopBuildVariant>;
 }
 
 function detectHostBuildPlatform(hostPlatform: string): typeof BuildPlatform.Type | undefined {
@@ -593,6 +599,40 @@ const resolvePythonForNodeGyp = Effect.fn("resolvePythonForNodeGyp")(function* (
   return executable;
 });
 
+const resolveMacSdkCplusplusHeadersPath = Effect.fn("resolveMacSdkCplusplusHeadersPath")(
+  function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const probe = yield* spawnAndCollectOutput(
+      ChildProcess.make("xcrun", ["--sdk", "macosx", "--show-sdk-path"]),
+    ).pipe(
+      Effect.orElseSucceed(() => ({
+        stdout: "",
+        stderr: "",
+        exitCode: 1,
+      })),
+    );
+
+    if (probe.exitCode !== 0) return undefined;
+    const sdkPath = probe.stdout.trim();
+    if (!sdkPath) return undefined;
+
+    const headersPath = path.join(sdkPath, "usr/include/c++/v1");
+    return (yield* fs.exists(headersPath)) ? headersPath : undefined;
+  },
+);
+
+export function prependMacPathEnvironmentValue(
+  candidate: string,
+  existing: string | undefined,
+): string {
+  const entries = (existing ?? "")
+    .split(":")
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  return [candidate, ...entries.filter((entry) => entry !== candidate)].join(":");
+}
+
 interface ResolvedBuildOptions {
   readonly platform: typeof BuildPlatform.Type;
   readonly target: string;
@@ -606,6 +646,7 @@ interface ResolvedBuildOptions {
   readonly mockUpdates: boolean;
   readonly mockUpdateServerPort: number | undefined;
   readonly wslPrebuild: string | undefined;
+  readonly variant: DesktopBuildVariant;
 }
 
 interface StagePackageJson {
@@ -783,6 +824,7 @@ function normalizePasskeyRpDomain(value: string): string {
 
 export function resolveMacPasskeySigningConfiguration(
   env: Readonly<Record<string, string | undefined>>,
+  variant: DesktopBuildVariant = "standard",
 ): MacPasskeySigningConfiguration {
   const teamId = env.T3CODE_APPLE_TEAM_ID?.trim().toUpperCase() ?? "";
   if (!APPLE_TEAM_ID_PATTERN.test(teamId)) {
@@ -818,7 +860,7 @@ export function resolveMacPasskeySigningConfiguration(
   }
 
   return {
-    appId: DESKTOP_APP_ID,
+    appId: resolveDesktopAppId(variant),
     teamId,
     rpDomains: uniqueRpDomains,
     provisioningProfilePath,
@@ -1040,6 +1082,10 @@ const BuildEnvConfig = Config.all({
   // into the staged node-pty so the WSL backend ships a ready binary and never
   // compiles on the user's machine.
   wslPrebuild: Config.string("T3CODE_DESKTOP_WSL_PREBUILD").pipe(Config.option),
+  variant: Config.string("T3CODE_DESKTOP_VARIANT").pipe(
+    Config.option,
+    Config.map(Option.map(resolveDesktopBuildVariant)),
+  ),
 });
 
 const MockUpdateServerPortSchema = Schema.NumberFromString.check(
@@ -1133,6 +1179,7 @@ export const resolveBuildOptions = Effect.fn("resolveBuildOptions")(function* (
 
   const wslPrebuild =
     Option.getOrUndefined(input.wslPrebuild) ?? Option.getOrUndefined(env.wslPrebuild);
+  const variant = mergeOptions(input.variant ?? Option.none(), env.variant, "standard");
 
   return {
     platform,
@@ -1147,6 +1194,7 @@ export const resolveBuildOptions = Effect.fn("resolveBuildOptions")(function* (
     mockUpdates,
     mockUpdateServerPort,
     wslPrebuild,
+    variant,
   } satisfies ResolvedBuildOptions;
 });
 
@@ -1515,7 +1563,17 @@ export function resolvePackageManagerUserAgent(packageManager: string): string {
   return `${trimmed.slice(0, versionSeparator)}/${trimmed.slice(versionSeparator + 1)}`;
 }
 
-export function resolveDesktopProductName(version: string): string {
+export function resolveDesktopAppId(variant: DesktopBuildVariant): string {
+  return variant === "side" ? SIDE_DESKTOP_APP_ID : STANDARD_DESKTOP_APP_ID;
+}
+
+export function resolveDesktopProductName(
+  version: string,
+  variant: DesktopBuildVariant = "standard",
+): string {
+  if (variant === "side") {
+    return "T3 Code Side";
+  }
   return resolveDesktopUpdateChannel(version) === "nightly"
     ? "T3 Code (Nightly)"
     : (desktopPackageJson.productName ?? "T3 Code");
@@ -1534,11 +1592,17 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         readonly provisioningProfilePath: string;
       }
     | undefined,
+  variant: DesktopBuildVariant = "standard",
 ) {
+  const productName = resolveDesktopProductName(version, variant);
+  const protocolName = variant === "side" ? productName : "T3 Code";
   const buildConfig: Record<string, unknown> = {
-    appId: DESKTOP_APP_ID,
-    productName: resolveDesktopProductName(version),
-    artifactName: "T3-Code-${version}-${arch}.${ext}",
+    appId: resolveDesktopAppId(variant),
+    productName,
+    artifactName:
+      variant === "side"
+        ? "T3-Code-Side-${version}-${arch}.${ext}"
+        : "T3-Code-${version}-${arch}.${ext}",
     electronLanguages: [...DESKTOP_ELECTRON_LANGUAGES],
     files: [...DESKTOP_FILE_EXCLUSIONS],
     directories: {
@@ -1551,7 +1615,8 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     extraResources: DESKTOP_EXTRA_RESOURCES,
   };
   const updateChannel = resolveDesktopUpdateChannel(version);
-  const publishConfig = yield* resolveGitHubPublishConfig(updateChannel);
+  const publishConfig =
+    variant === "side" ? undefined : yield* resolveGitHubPublishConfig(updateChannel);
   if (publishConfig) {
     buildConfig.publish = [publishConfig];
   } else if (mockUpdates) {
@@ -1570,7 +1635,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       category: "public.app-category.developer-tools",
       protocols: [
         {
-          name: "T3 Code",
+          name: protocolName,
           schemes: ["t3code", "t3code-dev"],
         },
       ],
@@ -1586,7 +1651,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   if (platform === "linux") {
     buildConfig.linux = {
       target: [target],
-      executableName: "t3code",
+      executableName: variant === "side" ? "t3code-side" : "t3code",
       icon: "icons",
       category: "Development",
       // electron-builder turns these into MimeType=x-scheme-handler/<scheme>;
@@ -1594,13 +1659,13 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       // t3code:// OAuth callbacks to the app.
       protocols: [
         {
-          name: "T3 Code",
+          name: protocolName,
           schemes: ["t3code", "t3code-dev"],
         },
       ],
       desktop: {
         entry: {
-          StartupWMClass: "t3code",
+          StartupWMClass: variant === "side" ? "t3code-side" : "t3code",
         },
       },
     };
@@ -1793,10 +1858,17 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
 
   if (!options.skipBuild) {
     yield* Effect.log("[desktop-artifact] Building desktop/server/web artifacts...");
-    const spawnCommand = yield* resolveSpawnCommand("vp", ["run", "build:desktop"]);
+    const buildEnv = {
+      ...process.env,
+      T3CODE_DESKTOP_VARIANT: options.variant,
+    };
+    const spawnCommand = yield* resolveSpawnCommand("vp", ["run", "build:desktop"], {
+      env: buildEnv,
+    });
     yield* runCommand(
       ChildProcess.make(spawnCommand.command, spawnCommand.args, {
         cwd: repoRoot,
+        env: buildEnv,
         shell: spawnCommand.shell,
       }),
       { label: "vp run build:desktop", verbose: options.verbose },
@@ -1862,7 +1934,8 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
   const configuredMacPasskeySigning =
     options.platform === "mac" && options.signed
       ? yield* Effect.try({
-          try: () => resolveMacPasskeySigningConfiguration(loadRepoEnv({ repoRoot })),
+          try: () =>
+            resolveMacPasskeySigningConfiguration(loadRepoEnv({ repoRoot }), options.variant),
           catch: MacPasskeySigningConfigurationResolutionError.fromCause,
         })
       : undefined;
@@ -1934,6 +2007,7 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
             provisioningProfilePath: macPasskeySigning.provisioningProfilePath,
           }
         : undefined,
+      options.variant,
     ),
     dependencies: stageDependencies,
     devDependencies: {
@@ -2011,6 +2085,19 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
     buildEnv.npm_config_msvs_version = buildEnv.npm_config_msvs_version ?? "2022";
     buildEnv.GYP_MSVS_VERSION = buildEnv.GYP_MSVS_VERSION ?? "2022";
   }
+  if (hostPlatform === "darwin" && options.platform === "mac") {
+    const macSdkCplusplusHeadersPath = yield* resolveMacSdkCplusplusHeadersPath();
+    if (macSdkCplusplusHeadersPath) {
+      // Some Command Line Tools releases keep libc++ only inside the SDK while
+      // clang still probes the older non-SDK path. Native Electron addons then
+      // fail on standard headers such as <functional> unless node-gyp receives
+      // the SDK include directory explicitly.
+      buildEnv.CPLUS_INCLUDE_PATH = prependMacPathEnvironmentValue(
+        macSdkCplusplusHeadersPath,
+        buildEnv.CPLUS_INCLUDE_PATH,
+      );
+    }
+  }
   if (options.verbose) {
     buildEnv.DEBUG =
       buildEnv.DEBUG === undefined
@@ -2084,6 +2171,10 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
 });
 
 const buildDesktopArtifactCli = Command.make("build-desktop-artifact", {
+  variant: Flag.choice("variant", ["standard", "side"] as const).pipe(
+    Flag.withDescription("Desktop build variant (env: T3CODE_DESKTOP_VARIANT; default: standard)."),
+    Flag.optional,
+  ),
   platform: Flag.choice("platform", BuildPlatform.literals).pipe(
     Flag.withDescription("Build platform (env: T3CODE_DESKTOP_PLATFORM)."),
     Flag.optional,

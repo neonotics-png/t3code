@@ -24,6 +24,7 @@ import {
   LinuxIconResizeError,
   MacPasskeySigningConfigurationResolutionError,
   MissingMacPasskeyProvisioningProfileError,
+  prependMacPathEnvironmentValue,
   renderMacPasskeyEntitlements,
   resolveClerkPasskeyNativeArtifacts,
   resolveMacPasskeySigningConfiguration,
@@ -31,6 +32,7 @@ import {
   resolveFffNativeDependencies,
   resolveBuildOptions,
   resolveDesktopBuildIconAssets,
+  resolveDesktopAppId,
   resolveDesktopProductName,
   resolveDesktopUpdateChannel,
   resolveDesktopWebAssetBrand,
@@ -93,6 +95,17 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
   it("switches desktop packaging product names to nightly for nightly builds", () => {
     assert.equal(resolveDesktopProductName("0.0.17"), "T3 Code (Alpha)");
     assert.equal(resolveDesktopProductName("0.0.17-nightly.20260413.42"), "T3 Code (Nightly)");
+    assert.equal(resolveDesktopProductName("0.0.17", "side"), "T3 Code Side");
+    assert.equal(resolveDesktopAppId("side"), "com.neonotics.t3codeside");
+  });
+
+  it("prepends macOS SDK C++ headers without duplicating them", () => {
+    const sdkHeaders = "/Applications/Xcode.app/SDK/usr/include/c++/v1";
+    assert.equal(prependMacPathEnvironmentValue(sdkHeaders, undefined), sdkHeaders);
+    assert.equal(
+      prependMacPathEnvironmentValue(sdkHeaders, `/custom/include:${sdkHeaders}`),
+      `${sdkHeaders}:/custom/include`,
+    );
   });
 
   it("switches desktop packaging icons to the nightly artwork for nightly versions", () => {
@@ -359,6 +372,37 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         assert.deepStrictEqual(config.files, DESKTOP_FILE_EXCLUSIONS);
       }
     }).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })))),
+  );
+
+  it.effect("isolates Side packaging from the official app and update feed", () =>
+    Effect.gen(function* () {
+      const config = yield* createBuildConfig(
+        "mac",
+        "dmg",
+        "1.2.3",
+        false,
+        false,
+        undefined,
+        undefined,
+        "side",
+      );
+
+      assert.equal(config.appId, "com.neonotics.t3codeside");
+      assert.equal(config.productName, "T3 Code Side");
+      assert.equal(config.artifactName, "T3-Code-Side-${version}-${arch}.${ext}");
+      assert.notProperty(config, "publish");
+      assert.deepStrictEqual((config.mac as Record<string, unknown>).protocols, [
+        { name: "T3 Code Side", schemes: ["t3code", "t3code-dev"] },
+      ]);
+    }).pipe(
+      Effect.provide(
+        ConfigProvider.layer(
+          ConfigProvider.fromEnv({
+            env: { T3CODE_DESKTOP_UPDATE_REPOSITORY: "pingdotgg/t3code" },
+          }),
+        ),
+      ),
+    ),
   );
 
   it.effect("preserves both Linux icon resize failures with structural context", () => {

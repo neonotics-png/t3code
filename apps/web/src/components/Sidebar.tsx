@@ -157,6 +157,7 @@ import {
 } from "./Sidebar.snooze";
 import { ProjectFavicon } from "./ProjectFavicon";
 import { ProviderInstanceIcon } from "./chat/ProviderInstanceIcon";
+import { EnvironmentMarker } from "./sidebar/EnvironmentMarker";
 import { getTriggerDisplayModelLabel } from "./chat/providerIconUtils";
 import { deriveProviderInstanceEntries, type ProviderInstanceEntry } from "../providerInstances";
 import { primaryServerProvidersAtom } from "../state/server";
@@ -247,6 +248,7 @@ function SidebarThreadTooltip({
   projectCwd,
   projectFaviconPath,
   environmentLabel,
+  isCurrentEnvironment,
   driverKind,
   modelInstanceId,
   modelLabel,
@@ -259,6 +261,7 @@ function SidebarThreadTooltip({
   projectCwd: string | null;
   projectFaviconPath: string | null;
   environmentLabel: string | null;
+  isCurrentEnvironment: boolean;
   driverKind: ProviderInstanceEntry["driverKind"] | null;
   modelInstanceId: string;
   modelLabel: string;
@@ -295,8 +298,11 @@ function SidebarThreadTooltip({
           ) : null}
           {environmentLabel ? (
             <div className="flex min-w-0 items-center gap-2">
-              <ServerIcon className="size-3 shrink-0 stroke-muted-foreground" />
-              <div className="min-w-0 truncate text-foreground/75">{environmentLabel}</div>
+              <EnvironmentMarker
+                environmentId={thread.environmentId}
+                environmentLabel={environmentLabel}
+                isCurrentEnvironment={isCurrentEnvironment}
+              />
             </div>
           ) : null}
           {thread.branch ? (
@@ -868,8 +874,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: {
     ? getTriggerDisplayModelLabel(selectedModel)
     : thread.modelSelection.model;
 
-  const isRemote =
-    props.currentEnvironmentId !== null && thread.environmentId !== props.currentEnvironmentId;
+  const isCurrentEnvironment =
+    props.currentEnvironmentId === null || thread.environmentId === props.currentEnvironmentId;
 
   const detailsTooltip = (
     <SidebarThreadTooltip
@@ -878,6 +884,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: {
       projectCwd={props.projectCwd}
       projectFaviconPath={props.projectFaviconPath}
       environmentLabel={props.environmentLabel}
+      isCurrentEnvironment={isCurrentEnvironment}
       driverKind={driverKind}
       modelInstanceId={modelInstanceId}
       modelLabel={modelLabel}
@@ -1155,6 +1162,12 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: {
                 fallbackIcon={MessageSquareIcon}
               />
             </span>
+            <EnvironmentMarker
+              environmentId={thread.environmentId}
+              environmentLabel={props.environmentLabel}
+              isCurrentEnvironment={isCurrentEnvironment}
+              compact
+            />
             {title}
             {terminalStatusIcon}
             {isRegeneratingTitle ? (
@@ -1446,15 +1459,12 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: {
                   <span className="text-red-600 dark:text-red-400">−{diff.deletions}</span>
                 </span>
               ) : null}
-              <span
-                aria-hidden
-                className="pointer-events-none ml-auto inline-flex shrink-0 items-center gap-1"
-              >
-                {isRemote ? (
-                  <span className="inline-flex shrink-0 items-center text-sidebar-muted-foreground/70">
-                    <ServerIcon aria-hidden className="size-3.5" />
-                  </span>
-                ) : null}
+              <span className="pointer-events-none ml-auto inline-flex min-w-0 shrink-0 items-center gap-1.5">
+                <EnvironmentMarker
+                  environmentId={thread.environmentId}
+                  environmentLabel={props.environmentLabel}
+                  isCurrentEnvironment={isCurrentEnvironment}
+                />
                 {driverKind ? (
                   <span className="inline-flex shrink-0 items-center opacity-60">
                     <ProviderInstanceIcon
@@ -1490,6 +1500,7 @@ const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props: {
   projectFaviconPath: string | null;
   projectTitle: string | null;
   environmentLabel: string | null;
+  currentEnvironmentId: string | null;
   providerEntryByInstanceId: ReadonlyMap<string, ProviderInstanceEntry>;
   isHighlighted: boolean;
   isRouteActive: boolean;
@@ -1564,6 +1575,15 @@ const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props: {
             className="size-4 shrink-0"
             fallbackIcon={MessageSquareIcon}
           />
+          <EnvironmentMarker
+            environmentId={thread.environmentId}
+            environmentLabel={props.environmentLabel}
+            isCurrentEnvironment={
+              props.currentEnvironmentId === null ||
+              thread.environmentId === props.currentEnvironmentId
+            }
+            compact
+          />
           <span className="min-w-0 flex-1 truncate">{thread.title}</span>
           <span className="shrink-0 text-xs text-muted-foreground/55 tabular-nums">
             {threadTimeLabel(thread)}
@@ -1575,6 +1595,10 @@ const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props: {
           projectCwd={props.projectCwd}
           projectFaviconPath={props.projectFaviconPath}
           environmentLabel={props.environmentLabel}
+          isCurrentEnvironment={
+            props.currentEnvironmentId === null ||
+            thread.environmentId === props.currentEnvironmentId
+          }
           driverKind={driverKind}
           modelInstanceId={modelInstanceId}
           modelLabel={modelLabel}
@@ -3477,6 +3501,7 @@ export default function Sidebar() {
                           ) ?? null
                         }
                         environmentLabel={environmentLabelById.get(thread.environmentId) ?? null}
+                        currentEnvironmentId={primaryEnvironmentId}
                         providerEntryByInstanceId={providerEntryByInstanceId}
                         isHighlighted={activeSearchResultIndex === index}
                         isRouteActive={routeThreadKey === threadKey}

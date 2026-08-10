@@ -13,6 +13,7 @@ import * as Path from "effect/Path";
 
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopConfig from "./DesktopConfig.ts";
+import type { DesktopBuildVariant } from "./DesktopBuildVariant.ts";
 import { resolveDesktopBaseDir, resolveDesktopStateDir } from "./DesktopStatePaths.ts";
 import { isNightlyDesktopVersion } from "../updates/updateChannels.ts";
 
@@ -21,6 +22,7 @@ export interface MakeDesktopEnvironmentInput {
   readonly homeDirectory: string;
   readonly platform: NodeJS.Platform;
   readonly processArch: string;
+  readonly buildVariant?: DesktopBuildVariant;
   readonly appVersion: string;
   readonly appPath: string;
   readonly isPackaged: boolean;
@@ -35,6 +37,7 @@ export class DesktopEnvironment extends Context.Service<
     readonly dirname: string;
     readonly platform: NodeJS.Platform;
     readonly processArch: string;
+    readonly buildVariant: DesktopBuildVariant;
     readonly isPackaged: boolean;
     readonly isDevelopment: boolean;
     readonly appVersion: string;
@@ -80,13 +83,20 @@ export class DesktopEnvironment extends Context.Service<
 >()("@t3tools/desktop/app/DesktopEnvironment") {}
 
 const APP_BASE_NAME = "T3 Code";
+const SIDE_APP_DISPLAY_NAME = "T3 Code /side";
+const SIDE_APP_USER_MODEL_ID = "com.neonotics.t3codeside";
 
 function resolveDesktopAppStageLabel(input: {
   readonly isDevelopment: boolean;
   readonly appVersion: string;
+  readonly buildVariant: DesktopBuildVariant;
 }): DesktopAppStageLabel {
   if (input.isDevelopment) {
     return "Dev";
+  }
+
+  if (input.buildVariant === "side") {
+    return "Side";
   }
 
   return isNightlyDesktopVersion(input.appVersion) ? "Nightly" : "Alpha";
@@ -95,12 +105,13 @@ function resolveDesktopAppStageLabel(input: {
 function resolveDesktopAppBranding(input: {
   readonly isDevelopment: boolean;
   readonly appVersion: string;
+  readonly buildVariant: DesktopBuildVariant;
 }): DesktopAppBranding {
   const stageLabel = resolveDesktopAppStageLabel(input);
   return {
     baseName: APP_BASE_NAME,
     stageLabel,
-    displayName: `${APP_BASE_NAME} (${stageLabel})`,
+    displayName: stageLabel === "Side" ? SIDE_APP_DISPLAY_NAME : `${APP_BASE_NAME} (${stageLabel})`,
   };
 }
 
@@ -140,6 +151,7 @@ const make = Effect.fn("desktop.environment.make")(function* (
   const path = yield* Path.Path;
   const config = yield* DesktopConfig.DesktopConfig;
   const homeDirectory = input.homeDirectory;
+  const buildVariant = input.buildVariant ?? "standard";
   const devServerUrl = config.devServerUrl;
   const isDevelopment = Option.isSome(devServerUrl);
   const appDataDirectory =
@@ -160,6 +172,7 @@ const make = Effect.fn("desktop.environment.make")(function* (
   const branding = resolveDesktopAppBranding({
     isDevelopment,
     appVersion: input.appVersion,
+    buildVariant,
   });
   const displayName = branding.displayName;
   const stateDir = resolveDesktopStateDir({
@@ -168,6 +181,8 @@ const make = Effect.fn("desktop.environment.make")(function* (
     joinPath: path.join,
     t3Home: config.t3Home,
   });
+  // Side deliberately shares production state and Electron's single-instance lock with the
+  // official build. That preserves projects and threads while preventing concurrent writers.
   const userDataDirName = isDevelopment ? "t3code-dev" : "t3code";
   const legacyUserDataDirName = isDevelopment ? "T3 Code (Dev)" : "T3 Code (Alpha)";
   const linuxApplicationsDir = path.join(
@@ -181,6 +196,7 @@ const make = Effect.fn("desktop.environment.make")(function* (
     dirname: input.dirname,
     platform: input.platform,
     processArch: input.processArch,
+    buildVariant,
     isPackaged: input.isPackaged,
     isDevelopment,
     appVersion: input.appVersion,
@@ -213,10 +229,30 @@ const make = Effect.fn("desktop.environment.make")(function* (
     branding,
     displayName,
     appUserModelId: Option.getOrElse(config.appUserModelIdOverride, () =>
-      isDevelopment ? "com.t3tools.t3code.dev" : "com.t3tools.t3code",
+      buildVariant === "side"
+        ? isDevelopment
+          ? `${SIDE_APP_USER_MODEL_ID}.dev`
+          : SIDE_APP_USER_MODEL_ID
+        : isDevelopment
+          ? "com.t3tools.t3code.dev"
+          : "com.t3tools.t3code",
     ),
-    linuxDesktopEntryName: isDevelopment ? "t3code-dev.desktop" : "t3code.desktop",
-    linuxWmClass: isDevelopment ? "t3code-dev" : "t3code",
+    linuxDesktopEntryName:
+      buildVariant === "side"
+        ? isDevelopment
+          ? "t3code-side-dev.desktop"
+          : "t3code-side.desktop"
+        : isDevelopment
+          ? "t3code-dev.desktop"
+          : "t3code.desktop",
+    linuxWmClass:
+      buildVariant === "side"
+        ? isDevelopment
+          ? "t3code-side-dev"
+          : "t3code-side"
+        : isDevelopment
+          ? "t3code-dev"
+          : "t3code",
     linuxApplicationsDir,
     appImagePath: config.appImagePath,
     userDataDirName,
