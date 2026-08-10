@@ -12,6 +12,7 @@ import {
   reorderProjects,
   resolveProjectExpanded,
   setDefaultAdvertisedEndpointKey,
+  setEnvironmentMarkerColor,
   setProjectExpanded,
   setThreadChangedFilesExpanded,
   type UiState,
@@ -21,6 +22,7 @@ function makeUiState(overrides: Partial<UiState> = {}): UiState {
   return {
     projectExpandedById: {},
     projectOrder: [],
+    environmentMarkerColorById: {},
     threadLastVisitedAtById: {},
     threadChangedFilesExpandedById: {},
     defaultAdvertisedEndpointKey: null,
@@ -144,6 +146,20 @@ describe("uiStateStore pure functions", () => {
       defaultAdvertisedEndpointKey: null,
     });
   });
+
+  it("sets and clears a machine marker color", () => {
+    const initialState = makeUiState();
+    const colored = setEnvironmentMarkerColor(initialState, "environment-a", "#3B82F6");
+
+    expect(colored.environmentMarkerColorById).toEqual({
+      "environment-a": "#3b82f6",
+    });
+    expect(setEnvironmentMarkerColor(colored, "environment-a", "invalid")).toBe(colored);
+    expect(setEnvironmentMarkerColor(colored, "environment-a", "#3b82f6")).toBe(colored);
+    expect(setEnvironmentMarkerColor(colored, "environment-a", null)).toMatchObject({
+      environmentMarkerColorById: {},
+    });
+  });
 });
 
 describe("parsePersistedState", () => {
@@ -154,6 +170,10 @@ describe("parsePersistedState", () => {
         invalid: "no" as unknown as boolean,
       },
       projectOrder: ["physical-b", "", "physical-a", "physical-b"],
+      environmentMarkerColorById: {
+        "environment-a": "#3B82F6",
+        invalid: "blue",
+      },
       threadLastVisitedAtById: {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",
         invalid: "not-a-date",
@@ -173,6 +193,9 @@ describe("parsePersistedState", () => {
         logical: false,
       },
       projectOrder: ["physical-b", "physical-a"],
+      environmentMarkerColorById: {
+        "environment-a": "#3b82f6",
+      },
       threadLastVisitedAtById: {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",
       },
@@ -270,6 +293,9 @@ describe("uiStateStore persistence", () => {
         logical: false,
       },
       projectOrder: ["physical-b", "physical-a"],
+      environmentMarkerColorById: {
+        "environment-a": "#3b82f6",
+      },
       threadLastVisitedAtById: {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",
       },
@@ -292,6 +318,9 @@ describe("uiStateStore persistence", () => {
         logical: false,
       },
       projectOrder: ["physical-b", "physical-a"],
+      environmentMarkerColorById: {
+        "environment-a": "#3b82f6",
+      },
       threadLastVisitedAtById: {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",
       },

@@ -189,6 +189,11 @@ import {
 import { sortThreads } from "../lib/threadSort";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { EnvironmentMarker } from "./sidebar/EnvironmentMarker";
+import {
+  buildEnvironmentMarkerColorMenuItem,
+  resolveEnvironmentMarkerColorMenuSelection,
+  resolveEnvironmentMarkerLabel,
+} from "./sidebar/EnvironmentMarker.logic";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useIsMobile } from "~/hooks/useMediaQuery";
 import { CommandDialogTrigger } from "./ui/command";
@@ -1151,6 +1156,7 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
     (settings) => settings.sidebarThreadPreviewCount,
   );
   const router = useRouter();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
   const { isMobile, setOpenMobile } = useSidebar();
   const markThreadUnread = useUiStateStore((state) => state.markThreadUnread);
   const setProjectExpanded = useUiStateStore((state) => state.setProjectExpanded);
@@ -2166,6 +2172,10 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
       );
       const threadWorkspacePath =
         thread.worktreePath ?? threadProject?.workspaceRoot ?? project.workspaceRoot ?? null;
+      const environmentLabel = resolveEnvironmentMarkerLabel(
+        threadProject?.environmentLabel ?? null,
+        primaryEnvironmentId === null || thread.environmentId === primaryEnvironmentId,
+      );
       const clicked = await api.contextMenu.show(
         [
           ...(thread.branch
@@ -2173,12 +2183,25 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
             : []),
           { id: "rename", label: "Rename thread" },
           { id: "mark-unread", label: "Mark unread" },
+          buildEnvironmentMarkerColorMenuItem({
+            environmentLabel,
+            selectedColor:
+              useUiStateStore.getState().environmentMarkerColorById[thread.environmentId] ?? null,
+          }),
           { id: "copy-path", label: "Copy Path" },
           { id: "copy-thread-id", label: "Copy Thread ID" },
           { id: "delete", label: "Delete", destructive: true, icon: "trash" },
         ],
         position,
       );
+
+      const machineColorSelection = resolveEnvironmentMarkerColorMenuSelection(clicked);
+      if (machineColorSelection) {
+        useUiStateStore
+          .getState()
+          .setEnvironmentMarkerColor(thread.environmentId, machineColorSelection.color);
+        return;
+      }
 
       if (clicked === "new-thread-on-branch") {
         // Explicit branch carry-over: reuse the thread's worktree when it
@@ -2264,6 +2287,7 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
       handleNewThread,
       markThreadUnread,
       memberProjectByScopedKey,
+      primaryEnvironmentId,
       project.workspaceRoot,
       startThreadRename,
     ],

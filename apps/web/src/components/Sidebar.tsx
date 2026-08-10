@@ -158,6 +158,11 @@ import {
 import { ProjectFavicon } from "./ProjectFavicon";
 import { ProviderInstanceIcon } from "./chat/ProviderInstanceIcon";
 import { EnvironmentMarker } from "./sidebar/EnvironmentMarker";
+import {
+  buildEnvironmentMarkerColorMenuItem,
+  resolveEnvironmentMarkerColorMenuSelection,
+  resolveEnvironmentMarkerLabel,
+} from "./sidebar/EnvironmentMarker.logic";
 import { getTriggerDisplayModelLabel } from "./chat/providerIconUtils";
 import { deriveProviderInstanceEntries, type ProviderInstanceEntry } from "../providerInstances";
 import { primaryServerProvidersAtom } from "../state/server";
@@ -2972,27 +2977,48 @@ export default function Sidebar() {
         const isPinned = thread.pinnedAt != null;
         // Presets resolve at menu-open time (same as the popover).
         const snoozePresets = resolveSnoozePresets(new Date(), timestampFormat);
+        const environmentLabel = resolveEnvironmentMarkerLabel(
+          environmentLabelById.get(thread.environmentId) ?? null,
+          primaryEnvironmentId === null || thread.environmentId === primaryEnvironmentId,
+        );
+        const threadActionMenuItems = buildThreadActionMenuItems({
+          branch: thread.branch ?? null,
+          isPinned,
+          isSettled,
+          isSnoozed,
+          canSnoozeNow: canSnooze(thread, { now: new Date().toISOString() }),
+          isRegeneratingTitle,
+          supports: {
+            settlement: supportsSettlement,
+            snooze: supportsSnooze,
+            pinning: supportsPinning,
+            titleRegeneration: supportsTitleRegeneration,
+          },
+          snoozePresets,
+        });
+        const machineColorMenuItem = buildEnvironmentMarkerColorMenuItem({
+          environmentLabel,
+          selectedColor:
+            useUiStateStore.getState().environmentMarkerColorById[thread.environmentId] ?? null,
+        });
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
-            buildThreadActionMenuItems({
-              branch: thread.branch ?? null,
-              isPinned,
-              isSettled,
-              isSnoozed,
-              canSnoozeNow: canSnooze(thread, { now: new Date().toISOString() }),
-              isRegeneratingTitle,
-              supports: {
-                settlement: supportsSettlement,
-                snooze: supportsSnooze,
-                pinning: supportsPinning,
-                titleRegeneration: supportsTitleRegeneration,
-              },
-              snoozePresets,
-            }),
+            [
+              ...threadActionMenuItems.filter((item) => !item.destructive),
+              machineColorMenuItem,
+              ...threadActionMenuItems.filter((item) => item.destructive),
+            ],
             position,
           ),
         );
         if (clicked._tag === "Failure") return;
+        const machineColorSelection = resolveEnvironmentMarkerColorMenuSelection(clicked.value);
+        if (machineColorSelection) {
+          useUiStateStore
+            .getState()
+            .setEnvironmentMarkerColor(thread.environmentId, machineColorSelection.color);
+          return;
+        }
         if (clicked.value?.startsWith("snooze:")) {
           const preset = snoozePresets.find(
             (candidate) => `snooze:${candidate.id}` === clicked.value,
@@ -3128,9 +3154,11 @@ export default function Sidebar() {
       copyPathToClipboard,
       copyThreadIdToClipboard,
       deleteThread,
+      environmentLabelById,
       handleMultiSelectContextMenu,
       markThreadUnread,
       projectCwdByKey,
+      primaryEnvironmentId,
       serverConfigs,
       startThreadRename,
       updateThreadMetadata,

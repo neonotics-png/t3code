@@ -20,6 +20,7 @@ const LEGACY_PERSISTED_STATE_KEYS = [
 export interface PersistedUiState {
   projectExpandedById?: Record<string, boolean>;
   projectOrder?: string[];
+  environmentMarkerColorById?: Record<string, string>;
   threadLastVisitedAtById?: Record<string, string>;
   collapsedProjectCwds?: string[];
   expandedProjectCwds?: string[];
@@ -39,15 +40,21 @@ export interface UiThreadState {
   threadChangedFilesExpandedById: Record<string, Record<string, boolean>>;
 }
 
+export interface UiEnvironmentState {
+  environmentMarkerColorById: Record<string, string>;
+}
+
 export interface UiEndpointState {
   defaultAdvertisedEndpointKey: string | null;
 }
 
-export interface UiState extends UiProjectState, UiThreadState, UiEndpointState {}
+export interface UiState
+  extends UiProjectState, UiThreadState, UiEndpointState, UiEnvironmentState {}
 
 const initialState: UiState = {
   projectExpandedById: {},
   projectOrder: [],
+  environmentMarkerColorById: {},
   threadLastVisitedAtById: {},
   threadChangedFilesExpandedById: {},
   defaultAdvertisedEndpointKey: null,
@@ -98,6 +105,22 @@ function sanitizeTimestampRecord(value: unknown): Record<string, string> {
   );
 }
 
+const HEX_COLOR_PATTERN = /^#[0-9a-f]{6}$/iu;
+
+function sanitizeHexColorRecord(value: unknown): Record<string, string> {
+  if (!value || typeof value !== "object") {
+    return {};
+  }
+  return Object.fromEntries(
+    Object.entries(value).flatMap(([key, color]) => {
+      if (key.length === 0 || typeof color !== "string" || !HEX_COLOR_PATTERN.test(color)) {
+        return [];
+      }
+      return [[key, color.toLowerCase()]];
+    }),
+  );
+}
+
 export function parsePersistedState(parsed: PersistedUiState): UiState {
   const projectExpandedById =
     parsed.projectExpandedById === undefined
@@ -125,6 +148,7 @@ export function parsePersistedState(parsed: PersistedUiState): UiState {
   return {
     projectExpandedById,
     projectOrder,
+    environmentMarkerColorById: sanitizeHexColorRecord(parsed.environmentMarkerColorById),
     threadLastVisitedAtById: sanitizeTimestampRecord(parsed.threadLastVisitedAtById),
     threadChangedFilesExpandedById:
       parsed.threadChangedFilesExpansionVersion === THREAD_CHANGED_FILES_EXPANSION_VERSION
@@ -203,6 +227,7 @@ export function persistState(state: UiState): void {
       JSON.stringify({
         projectExpandedById,
         projectOrder: state.projectOrder,
+        environmentMarkerColorById: state.environmentMarkerColorById,
         threadLastVisitedAtById: state.threadLastVisitedAtById,
         defaultAdvertisedEndpointKey: state.defaultAdvertisedEndpointKey,
         threadChangedFilesExpansionVersion: THREAD_CHANGED_FILES_EXPANSION_VERSION,
@@ -304,6 +329,31 @@ export function setDefaultAdvertisedEndpointKey(state: UiState, key: string | nu
   };
 }
 
+export function setEnvironmentMarkerColor(
+  state: UiState,
+  environmentId: string,
+  color: string | null,
+): UiState {
+  if (!environmentId) return state;
+  if (color === null) {
+    if (state.environmentMarkerColorById[environmentId] === undefined) return state;
+    const environmentMarkerColorById = { ...state.environmentMarkerColorById };
+    delete environmentMarkerColorById[environmentId];
+    return { ...state, environmentMarkerColorById };
+  }
+
+  const normalizedColor = color.toLowerCase();
+  if (!HEX_COLOR_PATTERN.test(normalizedColor)) return state;
+  if (state.environmentMarkerColorById[environmentId] === normalizedColor) return state;
+  return {
+    ...state,
+    environmentMarkerColorById: {
+      ...state.environmentMarkerColorById,
+      [environmentId]: normalizedColor,
+    },
+  };
+}
+
 export function resolveProjectExpanded(
   projectExpandedById: Readonly<Record<string, boolean>>,
   preferenceKeys: readonly string[],
@@ -386,6 +436,7 @@ interface UiStateStore extends UiState {
   markThreadUnread: (threadId: string, latestTurnCompletedAt: string | null | undefined) => void;
   setThreadChangedFilesExpanded: (threadId: string, turnId: string, expanded: boolean) => void;
   setDefaultAdvertisedEndpointKey: (key: string | null) => void;
+  setEnvironmentMarkerColor: (environmentId: string, color: string | null) => void;
   setProjectExpanded: (projectIds: string | readonly string[], expanded: boolean) => void;
   reorderProjects: (
     currentProjectOrder: readonly string[],
@@ -404,6 +455,8 @@ export const useUiStateStore = create<UiStateStore>((set) => ({
     set((state) => setThreadChangedFilesExpanded(state, threadId, turnId, expanded)),
   setDefaultAdvertisedEndpointKey: (key) =>
     set((state) => setDefaultAdvertisedEndpointKey(state, key)),
+  setEnvironmentMarkerColor: (environmentId, color) =>
+    set((state) => setEnvironmentMarkerColor(state, environmentId, color)),
   setProjectExpanded: (projectIds, expanded) =>
     set((state) => setProjectExpanded(state, projectIds, expanded)),
   reorderProjects: (currentProjectOrder, draggedProjectIds, targetProjectIds) =>
