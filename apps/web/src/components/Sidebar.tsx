@@ -511,15 +511,15 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
               aria-hidden
               className="size-3 shrink-0 text-amber-600 dark:text-amber-300/80"
             />
-            <ProjectFavicon
+            <EnvironmentProjectIdentity
               environmentId={session.environmentId}
               cwd={props.projectCwd ?? ""}
               faviconPath={props.projectFaviconPath}
-              className="size-4 shrink-0"
+              label={props.projectTitle ?? ""}
+              className="flex-1 gap-1.5"
+              iconClassName="size-4 shrink-0"
+              labelClassName="text-xs font-medium"
             />
-            <span className="min-w-0 flex-1 truncate text-xs font-medium text-secondary-label">
-              {props.projectTitle}
-            </span>
             <span className="ml-auto flex h-5 min-w-5 shrink-0 items-center justify-end">
               <button
                 type="button"
@@ -1321,24 +1321,15 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: {
         >
           <div className="relative z-10 h-[4.875rem] px-[var(--sidebar-row-content-inset)] py-[var(--sidebar-content-inset)]">
             <div className="flex h-5 min-w-0 items-center gap-1.5">
-              <ProjectFavicon
+              <EnvironmentProjectIdentity
                 environmentId={thread.environmentId}
                 cwd={props.projectCwd ?? ""}
                 faviconPath={props.projectFaviconPath}
-                className="size-4 shrink-0"
+                label={props.projectTitle ?? ""}
+                className="flex-1 gap-1.5"
+                iconClassName="size-4 shrink-0"
+                labelClassName={cn("text-xs", shouldRecede ? "font-normal" : "font-medium")}
               />
-              {props.projectTitle ? (
-                <span
-                  className={cn(
-                    "min-w-0 flex-1 truncate text-secondary-label text-xs",
-                    shouldRecede ? "font-normal" : "font-medium",
-                  )}
-                >
-                  {props.projectTitle}
-                </span>
-              ) : (
-                <span className="flex-1" />
-              )}
               {props.isPinned ? (
                 props.pinningSupported ? (
                   <button
