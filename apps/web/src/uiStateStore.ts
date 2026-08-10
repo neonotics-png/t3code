@@ -21,6 +21,7 @@ export interface PersistedUiState {
   projectExpandedById?: Record<string, boolean>;
   projectOrder?: string[];
   environmentMarkerColorById?: Record<string, string>;
+  threadOrder?: string[];
   threadLastVisitedAtById?: Record<string, string>;
   collapsedProjectCwds?: string[];
   expandedProjectCwds?: string[];
@@ -36,6 +37,7 @@ export interface UiProjectState {
 }
 
 export interface UiThreadState {
+  threadOrder: string[];
   threadLastVisitedAtById: Record<string, string>;
   threadChangedFilesExpandedById: Record<string, Record<string, boolean>>;
 }
@@ -55,6 +57,7 @@ const initialState: UiState = {
   projectExpandedById: {},
   projectOrder: [],
   environmentMarkerColorById: {},
+  threadOrder: [],
   threadLastVisitedAtById: {},
   threadChangedFilesExpandedById: {},
   defaultAdvertisedEndpointKey: null,
@@ -149,6 +152,7 @@ export function parsePersistedState(parsed: PersistedUiState): UiState {
     projectExpandedById,
     projectOrder,
     environmentMarkerColorById: sanitizeHexColorRecord(parsed.environmentMarkerColorById),
+    threadOrder: sanitizeStringArray(parsed.threadOrder),
     threadLastVisitedAtById: sanitizeTimestampRecord(parsed.threadLastVisitedAtById),
     threadChangedFilesExpandedById:
       parsed.threadChangedFilesExpansionVersion === THREAD_CHANGED_FILES_EXPANSION_VERSION
@@ -228,6 +232,7 @@ export function persistState(state: UiState): void {
         projectExpandedById,
         projectOrder: state.projectOrder,
         environmentMarkerColorById: state.environmentMarkerColorById,
+        threadOrder: state.threadOrder,
         threadLastVisitedAtById: state.threadLastVisitedAtById,
         defaultAdvertisedEndpointKey: state.defaultAdvertisedEndpointKey,
         threadChangedFilesExpansionVersion: THREAD_CHANGED_FILES_EXPANSION_VERSION,
@@ -354,6 +359,34 @@ export function setEnvironmentMarkerColor(
   };
 }
 
+export function reorderThreads(
+  state: UiState,
+  currentThreadOrder: readonly string[],
+  draggedThreadId: string,
+  targetThreadId: string,
+): UiState {
+  if (draggedThreadId === targetThreadId) return state;
+  const fromIndex = currentThreadOrder.indexOf(draggedThreadId);
+  const toIndex = currentThreadOrder.indexOf(targetThreadId);
+  if (fromIndex < 0 || toIndex < 0) return state;
+
+  const reordered = [...currentThreadOrder];
+  const [dragged] = reordered.splice(fromIndex, 1);
+  if (dragged === undefined) return state;
+  reordered.splice(toIndex, 0, dragged);
+
+  const currentIds = new Set(currentThreadOrder);
+  const threadOrder = [
+    ...reordered,
+    ...state.threadOrder.filter((threadId) => !currentIds.has(threadId)),
+  ];
+  return { ...state, threadOrder };
+}
+
+export function clearThreadOrder(state: UiState): UiState {
+  return state.threadOrder.length === 0 ? state : { ...state, threadOrder: [] };
+}
+
 export function resolveProjectExpanded(
   projectExpandedById: Readonly<Record<string, boolean>>,
   preferenceKeys: readonly string[],
@@ -437,6 +470,12 @@ interface UiStateStore extends UiState {
   setThreadChangedFilesExpanded: (threadId: string, turnId: string, expanded: boolean) => void;
   setDefaultAdvertisedEndpointKey: (key: string | null) => void;
   setEnvironmentMarkerColor: (environmentId: string, color: string | null) => void;
+  reorderThreads: (
+    currentThreadOrder: readonly string[],
+    draggedThreadId: string,
+    targetThreadId: string,
+  ) => void;
+  clearThreadOrder: () => void;
   setProjectExpanded: (projectIds: string | readonly string[], expanded: boolean) => void;
   reorderProjects: (
     currentProjectOrder: readonly string[],
@@ -457,6 +496,9 @@ export const useUiStateStore = create<UiStateStore>((set) => ({
     set((state) => setDefaultAdvertisedEndpointKey(state, key)),
   setEnvironmentMarkerColor: (environmentId, color) =>
     set((state) => setEnvironmentMarkerColor(state, environmentId, color)),
+  reorderThreads: (currentThreadOrder, draggedThreadId, targetThreadId) =>
+    set((state) => reorderThreads(state, currentThreadOrder, draggedThreadId, targetThreadId)),
+  clearThreadOrder: () => set((state) => clearThreadOrder(state)),
   setProjectExpanded: (projectIds, expanded) =>
     set((state) => setProjectExpanded(state, projectIds, expanded)),
   reorderProjects: (currentProjectOrder, draggedProjectIds, targetProjectIds) =>

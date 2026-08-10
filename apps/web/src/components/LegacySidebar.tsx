@@ -313,6 +313,23 @@ function buildThreadJumpLabelMap(input: {
   return mapping.size > 0 ? mapping : EMPTY_THREAD_JUMP_LABELS;
 }
 
+type SortableThreadRowBag = Pick<
+  ReturnType<typeof useSortable>,
+  "listeners" | "setNodeRef" | "transform" | "transition" | "isDragging"
+>;
+
+function SortableSidebarThreadRow(props: {
+  id: string;
+  disabled: boolean;
+  children: (bag: SortableThreadRowBag) => React.ReactNode;
+}) {
+  const { listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id: props.id,
+    disabled: props.disabled,
+  });
+  return props.children({ listeners, setNodeRef, transform, transition, isDragging });
+}
+
 interface SidebarThreadRowProps {
   thread: SidebarThreadSummary;
   projectCwd: string | null;
@@ -354,6 +371,7 @@ interface SidebarThreadRowProps {
     prUrl: string,
     threadRef?: ScopedThreadRef,
   ) => boolean;
+  sortable?: SortableThreadRowBag | undefined;
 }
 
 export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowProps) {
@@ -381,6 +399,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     cancelRename,
     attemptArchiveThread,
     openPrLink,
+    sortable,
     thread,
   } = props;
   const threadRef = scopeThreadRef(thread.environmentId, thread.id);
@@ -685,7 +704,17 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
 
   return (
     <SidebarMenuSubItem
-      className="w-full"
+      ref={sortable?.setNodeRef}
+      style={
+        sortable
+          ? {
+              transform: CSS.Translate.toString(sortable.transform),
+              transition: sortable.transition,
+            }
+          : undefined
+      }
+      {...(sortable?.listeners ?? {})}
+      className={`w-full ${sortable?.isDragging ? "z-20 opacity-80" : ""}`}
       data-thread-item
       onMouseLeave={handleMouseLeave}
       onBlurCapture={handleBlurCapture}
@@ -1002,6 +1031,25 @@ const SidebarProjectThreadList = memo(function SidebarProjectThreadList(
   } = props;
   const showMoreButtonRender = useMemo(() => <button type="button" />, []);
   const showLessButtonRender = useMemo(() => <button type="button" />, []);
+  const isMobile = useIsMobile();
+  const reorderThreads = useUiStateStore((state) => state.reorderThreads);
+  const threadDndSensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+  );
+  const renderedThreadKeys = useMemo(
+    () =>
+      renderedThreads.map((thread) =>
+        scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+      ),
+    [renderedThreads],
+  );
+  const handleThreadDragEnd = useCallback(
+    (event: DragEndEvent) => {
+      if (!event.over || event.active.id === event.over.id) return;
+      reorderThreads(renderedThreadKeys, String(event.active.id), String(event.over.id));
+    },
+    [renderedThreadKeys, reorderThreads],
+  );
 
   return (
     <SidebarMenuSub
@@ -1018,40 +1066,54 @@ const SidebarProjectThreadList = memo(function SidebarProjectThreadList(
           </div>
         </SidebarMenuSubItem>
       ) : null}
-      {shouldShowThreadPanel &&
-        renderedThreads.map((thread) => {
-          const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
-          return (
-            <SidebarThreadRow
-              key={threadKey}
-              thread={thread}
-              projectCwd={projectCwd}
-              orderedProjectThreadKeys={orderedProjectThreadKeys}
-              isActive={activeRouteThreadKey === threadKey}
-              openPullRequestsInRightPanel={openPullRequestsInRightPanel}
-              jumpLabel={threadJumpLabelByKey.get(threadKey) ?? null}
-              appSettingsConfirmThreadArchive={appSettingsConfirmThreadArchive}
-              renamingThreadKey={renamingThreadKey}
-              renamingTitle={renamingTitle}
-              setRenamingTitle={setRenamingTitle}
-              startThreadRename={startThreadRename}
-              renamingInputRef={renamingInputRef}
-              renamingCommittedRef={renamingCommittedRef}
-              confirmingArchiveThreadKey={confirmingArchiveThreadKey}
-              setConfirmingArchiveThreadKey={setConfirmingArchiveThreadKey}
-              confirmArchiveButtonRefs={confirmArchiveButtonRefs}
-              handleThreadClick={handleThreadClick}
-              navigateToThread={navigateToThread}
-              handleMultiSelectContextMenu={handleMultiSelectContextMenu}
-              handleThreadContextMenu={handleThreadContextMenu}
-              clearSelection={clearSelection}
-              commitRename={commitRename}
-              cancelRename={cancelRename}
-              attemptArchiveThread={attemptArchiveThread}
-              openPrLink={openPrLink}
-            />
-          );
-        })}
+      {shouldShowThreadPanel ? (
+        <DndContext
+          sensors={threadDndSensors}
+          collisionDetection={closestCorners}
+          modifiers={[restrictToVerticalAxis, restrictToFirstScrollableAncestor]}
+          onDragEnd={handleThreadDragEnd}
+        >
+          <SortableContext items={renderedThreadKeys} strategy={verticalListSortingStrategy}>
+            {renderedThreads.map((thread) => {
+              const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+              return (
+                <SortableSidebarThreadRow key={threadKey} id={threadKey} disabled={isMobile}>
+                  {(sortable) => (
+                    <SidebarThreadRow
+                      thread={thread}
+                      projectCwd={projectCwd}
+                      orderedProjectThreadKeys={orderedProjectThreadKeys}
+                      isActive={activeRouteThreadKey === threadKey}
+                      openPullRequestsInRightPanel={openPullRequestsInRightPanel}
+                      jumpLabel={threadJumpLabelByKey.get(threadKey) ?? null}
+                      appSettingsConfirmThreadArchive={appSettingsConfirmThreadArchive}
+                      renamingThreadKey={renamingThreadKey}
+                      renamingTitle={renamingTitle}
+                      setRenamingTitle={setRenamingTitle}
+                      startThreadRename={startThreadRename}
+                      renamingInputRef={renamingInputRef}
+                      renamingCommittedRef={renamingCommittedRef}
+                      confirmingArchiveThreadKey={confirmingArchiveThreadKey}
+                      setConfirmingArchiveThreadKey={setConfirmingArchiveThreadKey}
+                      confirmArchiveButtonRefs={confirmArchiveButtonRefs}
+                      handleThreadClick={handleThreadClick}
+                      navigateToThread={navigateToThread}
+                      handleMultiSelectContextMenu={handleMultiSelectContextMenu}
+                      handleThreadContextMenu={handleThreadContextMenu}
+                      clearSelection={clearSelection}
+                      commitRename={commitRename}
+                      cancelRename={cancelRename}
+                      attemptArchiveThread={attemptArchiveThread}
+                      openPrLink={openPrLink}
+                      sortable={sortable}
+                    />
+                  )}
+                </SortableSidebarThreadRow>
+              );
+            })}
+          </SortableContext>
+        </DndContext>
+      ) : null}
 
       {projectExpanded && hasOverflowingThreads && !isThreadListExpanded && (
         <SidebarMenuSubItem className="w-full">
@@ -1135,6 +1197,7 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
   const threadSortOrder = useClientSettings<SidebarThreadSortOrder>(
     (settings) => settings.sidebarThreadSortOrder,
   );
+  const threadOrder = useUiStateStore((state) => state.threadOrder);
   const appSettingsConfirmThreadDelete = useClientSettings<boolean>(
     (settings) => settings.confirmThreadDelete,
   );
@@ -1297,10 +1360,14 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
         },
       });
     };
-    const visibleProjectThreads = sortThreads(
-      projectThreads.filter((thread) => thread.archivedAt === null),
-      threadSortOrder,
-    );
+    const visibleProjectThreads = orderItemsByPreferredIds({
+      items: sortThreads(
+        projectThreads.filter((thread) => thread.archivedAt === null),
+        threadSortOrder,
+      ),
+      preferredIds: threadOrder,
+      getId: (thread) => scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+    });
     const projectStatus = resolveProjectStatusIndicator(
       visibleProjectThreads.map((thread) => resolveProjectThreadStatus(thread)),
     );
@@ -1311,7 +1378,7 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
       projectStatus,
       visibleProjectThreads,
     };
-  }, [projectThreads, threadLastVisitedAts, threadSortOrder]);
+  }, [projectThreads, threadLastVisitedAts, threadOrder, threadSortOrder]);
   const pinnedCollapsedThread = useMemo(() => {
     const activeThreadKey = activeRouteThreadKey ?? undefined;
     if (!activeThreadKey || projectExpanded) {
@@ -2188,6 +2255,9 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
             selectedColor:
               useUiStateStore.getState().environmentMarkerColorById[thread.environmentId] ?? null,
           }),
+          ...(useUiStateStore.getState().threadOrder.length > 0
+            ? [{ id: "reset-thread-order", label: "Reset custom thread order" }]
+            : []),
           { id: "copy-path", label: "Copy Path" },
           { id: "copy-thread-id", label: "Copy Thread ID" },
           { id: "delete", label: "Delete", destructive: true, icon: "trash" },
@@ -2234,6 +2304,10 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
 
       if (clicked === "mark-unread") {
         markThreadUnread(threadKey, thread.latestTurn?.completedAt);
+        return;
+      }
+      if (clicked === "reset-thread-order") {
+        useUiStateStore.getState().clearThreadOrder();
         return;
       }
       if (clicked === "copy-path") {
@@ -2900,6 +2974,7 @@ const SidebarProjectsContent = memo(function SidebarProjectsContent(
   );
   const handleThreadSortOrderChange = useCallback(
     (sortOrder: SidebarThreadSortOrder) => {
+      useUiStateStore.getState().clearThreadOrder();
       updateSettings({ sidebarThreadSortOrder: sortOrder });
     },
     [updateSettings],
@@ -3086,6 +3161,7 @@ export default function LegacySidebar() {
   const sidebarThreads = useThreadShells();
   const projectExpandedById = useUiStateStore((store) => store.projectExpandedById);
   const projectOrder = useUiStateStore((store) => store.projectOrder);
+  const threadOrder = useUiStateStore((store) => store.threadOrder);
   const reorderProjects = useUiStateStore((store) => store.reorderProjects);
   const navigate = useNavigate();
   const sidebarThreadSortOrder = useClientSettings((s) => s.sidebarThreadSortOrder);
@@ -3395,12 +3471,16 @@ export default function LegacySidebar() {
   const visibleSidebarThreadKeys = useMemo(
     () =>
       sortedProjects.flatMap((project) => {
-        const projectThreads = sortThreads(
-          (threadsByProjectKey.get(project.projectKey) ?? []).filter(
-            (thread) => thread.archivedAt === null,
+        const projectThreads = orderItemsByPreferredIds({
+          items: sortThreads(
+            (threadsByProjectKey.get(project.projectKey) ?? []).filter(
+              (thread) => thread.archivedAt === null,
+            ),
+            sidebarThreadSortOrder,
           ),
-          sidebarThreadSortOrder,
-        );
+          preferredIds: threadOrder,
+          getId: (thread) => scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+        });
         const projectExpanded = resolveProjectExpanded(
           projectExpandedById,
           projectExpansionPreferenceKeys(project),
@@ -3437,6 +3517,7 @@ export default function LegacySidebar() {
       routeThreadKey,
       sortedProjects,
       threadsByProjectKey,
+      threadOrder,
     ],
   );
   const threadJumpCommandByKey = useMemo(() => {

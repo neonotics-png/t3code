@@ -2,6 +2,7 @@ import { ProjectId, ThreadId } from "@t3tools/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  clearThreadOrder,
   legacyProjectCwdPreferenceKey,
   markThreadUnread,
   markThreadVisited,
@@ -10,6 +11,7 @@ import {
   type PersistedUiState,
   persistState,
   reorderProjects,
+  reorderThreads,
   resolveProjectExpanded,
   setDefaultAdvertisedEndpointKey,
   setEnvironmentMarkerColor,
@@ -23,6 +25,7 @@ function makeUiState(overrides: Partial<UiState> = {}): UiState {
     projectExpandedById: {},
     projectOrder: [],
     environmentMarkerColorById: {},
+    threadOrder: [],
     threadLastVisitedAtById: {},
     threadChangedFilesExpandedById: {},
     defaultAdvertisedEndpointKey: null,
@@ -160,6 +163,28 @@ describe("uiStateStore pure functions", () => {
       environmentMarkerColorById: {},
     });
   });
+
+  it("reorders visible threads while preserving hidden preferences", () => {
+    const initialState = makeUiState({
+      threadOrder: ["hidden-a", "thread-a", "thread-b", "hidden-b"],
+    });
+    const reordered = reorderThreads(
+      initialState,
+      ["thread-a", "thread-b", "thread-c"],
+      "thread-a",
+      "thread-c",
+    );
+
+    expect(reordered.threadOrder).toEqual([
+      "thread-b",
+      "thread-c",
+      "thread-a",
+      "hidden-a",
+      "hidden-b",
+    ]);
+    expect(reorderThreads(reordered, ["thread-a"], "missing", "thread-a")).toBe(reordered);
+    expect(clearThreadOrder(reordered).threadOrder).toEqual([]);
+  });
 });
 
 describe("parsePersistedState", () => {
@@ -174,6 +199,7 @@ describe("parsePersistedState", () => {
         "environment-a": "#3B82F6",
         invalid: "blue",
       },
+      threadOrder: ["thread-b", "", "thread-a", "thread-b"],
       threadLastVisitedAtById: {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",
         invalid: "not-a-date",
@@ -196,6 +222,7 @@ describe("parsePersistedState", () => {
       environmentMarkerColorById: {
         "environment-a": "#3b82f6",
       },
+      threadOrder: ["thread-b", "thread-a"],
       threadLastVisitedAtById: {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",
       },
@@ -296,6 +323,7 @@ describe("uiStateStore persistence", () => {
       environmentMarkerColorById: {
         "environment-a": "#3b82f6",
       },
+      threadOrder: ["thread-b", "thread-a"],
       threadLastVisitedAtById: {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",
       },
@@ -321,6 +349,7 @@ describe("uiStateStore persistence", () => {
       environmentMarkerColorById: {
         "environment-a": "#3b82f6",
       },
+      threadOrder: ["thread-b", "thread-a"],
       threadLastVisitedAtById: {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",
       },

@@ -413,22 +413,24 @@ function SnoozePopoverButton(props: {
   );
 }
 
-// Subset of useSortable applied to a pinned card's root <li>. Listeners go
+// Subset of useSortable applied to a thread card's root <li>. Listeners go
 // on the whole card (no dedicated handle): the pointer sensor's distance
 // constraint keeps plain clicks working, and we skip dnd-kit's aria
 // attributes since there is no keyboard sensor and the card body already
 // carries its own button semantics.
-type SortablePinnedRowBag = Pick<
+type SortableThreadRowBag = Pick<
   ReturnType<typeof useSortable>,
   "listeners" | "setNodeRef" | "transform" | "transition" | "isDragging"
 >;
 
-function SortablePinnedThreadRow(props: {
+function SortableThreadRow(props: {
   id: string;
-  children: (bag: SortablePinnedRowBag) => ReactNode;
+  disabled?: boolean;
+  children: (bag: SortableThreadRowBag) => ReactNode;
 }) {
   const { listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: props.id,
+    ...(props.disabled === undefined ? {} : { disabled: props.disabled }),
   });
   return props.children({ listeners, setNodeRef, transform, transition, isDragging });
 }
@@ -680,10 +682,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: {
   // the descriptor is not loaded. Pinning itself lives in the context menu.
   pinningSupported: boolean;
   isPinned: boolean;
-  // Present only on pinned cards whose server supports reordering: dnd-kit
-  // sortable bag applied to the card root so the whole card drags (the
-  // pointer sensor's distance constraint keeps plain clicks working).
-  sortable?: SortablePinnedRowBag | undefined;
+  // Present on draggable rows: dnd-kit applies the transform to the row root
+  // while the pointer sensor's distance constraint keeps plain clicks working.
+  sortable?: SortableThreadRowBag | undefined;
   // Compact wake countdown ("2h") for rows in the snoozed shelf.
   snoozeWakeLabelText: string | null;
   // When a snooze ended (timer or early wake); drives the Woke pill until
@@ -1129,10 +1130,24 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: {
   ) : null;
 
   if (variant === "slim") {
+    const sortable = props.sortable;
     return (
       <li
         data-thread-item
-        className="list-none [content-visibility:auto] [contain-intrinsic-size:auto_34px]"
+        ref={sortable?.setNodeRef}
+        style={
+          sortable
+            ? {
+                transform: CSS.Translate.toString(sortable.transform),
+                transition: sortable.transition,
+              }
+            : undefined
+        }
+        {...(sortable?.listeners ?? {})}
+        className={cn(
+          "list-none [content-visibility:auto] [contain-intrinsic-size:auto_34px]",
+          sortable?.isDragging && "z-20 opacity-80",
+        )}
       >
         <Tooltip>
           <TooltipTrigger
@@ -1708,6 +1723,8 @@ export default function Sidebar() {
   const setSelectionAnchor = useThreadSelectionStore((s) => s.setAnchor);
   const toggleThreadSelection = useThreadSelectionStore((s) => s.toggleThread);
   const rangeSelectTo = useThreadSelectionStore((s) => s.rangeSelectTo);
+  const threadOrder = useUiStateStore((s) => s.threadOrder);
+  const reorderThreads = useUiStateStore((s) => s.reorderThreads);
   const markThreadUnread = useUiStateStore((s) => s.markThreadUnread);
   const markThreadVisited = useUiStateStore((s) => s.markThreadVisited);
   const acknowledgeWoke = useCallback(
@@ -1990,6 +2007,12 @@ export default function Sidebar() {
     // Server capability only gates DRAGGING — it must not influence the
     // sort, or mixed-version fleets would render different pinned orders on
     // web and mobile from the same data.
+    const applyCustomThreadOrder = (sectionThreads: readonly EnvironmentThreadShell[]) =>
+      orderItemsByPreferredIds({
+        items: sectionThreads,
+        preferredIds: threadOrder,
+        getId: (thread) => scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+      });
     return {
       pinnedThreads: sortPinnedThreadsForSidebar(pinned),
       reorderablePinnedKeys: new Set(
@@ -2001,14 +2024,16 @@ export default function Sidebar() {
           )
           .map((thread) => scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))),
       ),
-      activeThreads: sortThreadsForSidebar(active),
+      activeThreads: applyCustomThreadOrder(sortThreadsForSidebar(active)),
       // Soonest wake first: "what comes back next" is the shelf's question.
-      snoozedThreads: snoozed.toSorted(
-        (left, right) =>
-          firstValidTimestampMs(left.snoozedUntil ?? null) -
-          firstValidTimestampMs(right.snoozedUntil ?? null),
+      snoozedThreads: applyCustomThreadOrder(
+        snoozed.toSorted(
+          (left, right) =>
+            firstValidTimestampMs(left.snoozedUntil ?? null) -
+            firstValidTimestampMs(right.snoozedUntil ?? null),
+        ),
       ),
-      settledThreads: sortSettledThreadsForSidebar(settled),
+      settledThreads: applyCustomThreadOrder(sortSettledThreadsForSidebar(settled)),
       snoozeNow: preciseNow,
     };
   }, [
@@ -2018,6 +2043,7 @@ export default function Sidebar() {
     scopedProjectKeys,
     serverConfigs,
     snoozeWakeTick,
+    threadOrder,
     threads,
   ]);
 
@@ -2476,8 +2502,47 @@ export default function Sidebar() {
   // win) and ANY membership change (new pin, unpin, snooze/wake) also
   // release it: the override can't say where members it never saw belong,
   // and holding it would launder a stale order into later drags.
-  const pinnedDndSensors = useSensors(
+  const threadDndSensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+  );
+  const handleActiveThreadDragEnd = useCallback(
+    (event: DragEndEvent) => {
+      if (!event.over || event.active.id === event.over.id) return;
+      reorderThreads(
+        activeThreads.map((thread) =>
+          scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+        ),
+        String(event.active.id),
+        String(event.over.id),
+      );
+    },
+    [activeThreads, reorderThreads],
+  );
+  const handleSnoozedThreadDragEnd = useCallback(
+    (event: DragEndEvent) => {
+      if (!event.over || event.active.id === event.over.id) return;
+      reorderThreads(
+        visibleSnoozedThreads.map((thread) =>
+          scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+        ),
+        String(event.active.id),
+        String(event.over.id),
+      );
+    },
+    [reorderThreads, visibleSnoozedThreads],
+  );
+  const handleSettledThreadDragEnd = useCallback(
+    (event: DragEndEvent) => {
+      if (!event.over || event.active.id === event.over.id) return;
+      reorderThreads(
+        renderedSettledThreads.map((thread) =>
+          scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+        ),
+        String(event.active.id),
+        String(event.over.id),
+      );
+    },
+    [renderedSettledThreads, reorderThreads],
   );
   const [optimisticPinnedOrder, setOptimisticPinnedOrder] = useState<{
     readonly order: readonly string[];
@@ -3006,6 +3071,9 @@ export default function Sidebar() {
             [
               ...threadActionMenuItems.filter((item) => !item.destructive),
               machineColorMenuItem,
+              ...(useUiStateStore.getState().threadOrder.length > 0
+                ? [{ id: "reset-thread-order" as const, label: "Reset custom thread order" }]
+                : []),
               ...threadActionMenuItems.filter((item) => item.destructive),
             ],
             position,
@@ -3109,6 +3177,9 @@ export default function Sidebar() {
             return;
           case "copy-thread-id":
             copyThreadIdToClipboard(thread.id, { threadId: thread.id });
+            return;
+          case "reset-thread-order":
+            useUiStateStore.getState().clearThreadOrder();
             return;
           case "delete": {
             if (confirmThreadDelete) {
@@ -3562,7 +3633,7 @@ export default function Sidebar() {
                   const renderThreadRow = (
                     thread: EnvironmentThreadShell,
                     section: "pinned" | "active" | "snoozed" | "settled",
-                    sortable?: SortablePinnedRowBag,
+                    sortable?: SortableThreadRowBag,
                   ) => {
                     const threadKey = scopedThreadKey(
                       scopeThreadRef(thread.environmentId, thread.id),
@@ -3678,7 +3749,7 @@ export default function Sidebar() {
                     />,
                     <DndContext
                       key="pinned-dnd"
-                      sensors={pinnedDndSensors}
+                      sensors={threadDndSensors}
                       collisionDetection={closestCenter}
                       modifiers={[restrictToVerticalAxis, restrictToFirstScrollableAncestor]}
                       onDragEnd={handlePinnedDragEnd}
@@ -3699,9 +3770,9 @@ export default function Sidebar() {
                             return renderThreadRow(thread, "pinned");
                           }
                           return (
-                            <SortablePinnedThreadRow key={threadKey} id={threadKey}>
+                            <SortableThreadRow key={threadKey} id={threadKey}>
                               {(bag) => renderThreadRow(thread, "pinned", bag)}
-                            </SortablePinnedThreadRow>
+                            </SortableThreadRow>
                           );
                         })}
                       </SortableContext>
@@ -3717,8 +3788,34 @@ export default function Sidebar() {
                       />,
                     );
                   }
-                  for (const thread of activeThreads) {
-                    items.push(renderThreadRow(thread, "active"));
+                  if (activeThreads.length > 0) {
+                    items.push(
+                      <DndContext
+                        key="active-thread-dnd"
+                        sensors={threadDndSensors}
+                        collisionDetection={closestCenter}
+                        modifiers={[restrictToVerticalAxis, restrictToFirstScrollableAncestor]}
+                        onDragEnd={handleActiveThreadDragEnd}
+                      >
+                        <SortableContext
+                          items={activeThreads.map((thread) =>
+                            scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+                          )}
+                          strategy={verticalListSortingStrategy}
+                        >
+                          {activeThreads.map((thread) => {
+                            const threadKey = scopedThreadKey(
+                              scopeThreadRef(thread.environmentId, thread.id),
+                            );
+                            return (
+                              <SortableThreadRow key={threadKey} id={threadKey} disabled={isMobile}>
+                                {(bag) => renderThreadRow(thread, "active", bag)}
+                              </SortableThreadRow>
+                            );
+                          })}
+                        </SortableContext>
+                      </DndContext>,
+                    );
                   }
                   // Snoozed shelf: between the inbox and Settled — out of the
                   // way, never gone. The header always renders while anything
@@ -3755,8 +3852,38 @@ export default function Sidebar() {
                         </button>
                       </li>,
                     );
-                    for (const thread of visibleSnoozedThreads) {
-                      items.push(renderThreadRow(thread, "snoozed"));
+                    if (visibleSnoozedThreads.length > 0) {
+                      items.push(
+                        <DndContext
+                          key="snoozed-thread-dnd"
+                          sensors={threadDndSensors}
+                          collisionDetection={closestCenter}
+                          modifiers={[restrictToVerticalAxis, restrictToFirstScrollableAncestor]}
+                          onDragEnd={handleSnoozedThreadDragEnd}
+                        >
+                          <SortableContext
+                            items={visibleSnoozedThreads.map((thread) =>
+                              scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+                            )}
+                            strategy={verticalListSortingStrategy}
+                          >
+                            {visibleSnoozedThreads.map((thread) => {
+                              const threadKey = scopedThreadKey(
+                                scopeThreadRef(thread.environmentId, thread.id),
+                              );
+                              return (
+                                <SortableThreadRow
+                                  key={threadKey}
+                                  id={threadKey}
+                                  disabled={isMobile}
+                                >
+                                  {(bag) => renderThreadRow(thread, "snoozed", bag)}
+                                </SortableThreadRow>
+                              );
+                            })}
+                          </SortableContext>
+                        </DndContext>,
+                      );
                     }
                   }
                   if (settledThreads.length > 0) {
@@ -3790,8 +3917,34 @@ export default function Sidebar() {
                       </li>,
                     );
                   }
-                  for (const thread of renderedSettledThreads) {
-                    items.push(renderThreadRow(thread, "settled"));
+                  if (renderedSettledThreads.length > 0) {
+                    items.push(
+                      <DndContext
+                        key="settled-thread-dnd"
+                        sensors={threadDndSensors}
+                        collisionDetection={closestCenter}
+                        modifiers={[restrictToVerticalAxis, restrictToFirstScrollableAncestor]}
+                        onDragEnd={handleSettledThreadDragEnd}
+                      >
+                        <SortableContext
+                          items={renderedSettledThreads.map((thread) =>
+                            scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+                          )}
+                          strategy={verticalListSortingStrategy}
+                        >
+                          {renderedSettledThreads.map((thread) => {
+                            const threadKey = scopedThreadKey(
+                              scopeThreadRef(thread.environmentId, thread.id),
+                            );
+                            return (
+                              <SortableThreadRow key={threadKey} id={threadKey} disabled={isMobile}>
+                                {(bag) => renderThreadRow(thread, "settled", bag)}
+                              </SortableThreadRow>
+                            );
+                          })}
+                        </SortableContext>
+                      </DndContext>,
+                    );
                   }
                   return items;
                 })()}
