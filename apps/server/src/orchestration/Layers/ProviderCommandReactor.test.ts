@@ -661,6 +661,95 @@ describe("ProviderCommandReactor", () => {
     });
   });
 
+  it("retries a failed side-chat startup through the original native fork", async () => {
+    const harness = await createHarness();
+    const now = "2026-01-01T00:00:00.000Z";
+    const sourceThreadId = ThreadId.make("thread-1");
+    const targetThreadId = ThreadId.make("thread-side-chat-retry");
+    harness.forkSession.mockImplementationOnce(() =>
+      Effect.fail(
+        new ProviderAdapterRequestError({
+          provider: "codex",
+          method: "thread.fork",
+          detail: "deterministic fork failure",
+        }),
+      ),
+    );
+
+    await harness.runEffect(
+      harness.engine.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("cmd-thread-create-side-chat-retry"),
+        threadId: targetThreadId,
+        projectId: asProjectId("project-1"),
+        title: "BTW: retry this",
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("codex"),
+          model: "gpt-5-codex",
+        },
+        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        runtimeMode: "approval-required",
+        branch: null,
+        worktreePath: null,
+        createdAt: now,
+      }),
+    );
+    await harness.runEffect(
+      harness.engine.dispatch({
+        type: "thread.turn.start",
+        commandId: CommandId.make("cmd-turn-start-side-chat-fails"),
+        threadId: targetThreadId,
+        forkFromThreadId: sourceThreadId,
+        message: {
+          messageId: asMessageId("user-message-side-chat-fails"),
+          role: "user",
+          text: "fail once",
+          attachments: [],
+        },
+        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        runtimeMode: "approval-required",
+        createdAt: now,
+      }),
+    );
+
+    await waitFor(async () => {
+      const readModel = await harness.readModel();
+      return (
+        readModel.threads.find((entry) => entry.id === targetThreadId)?.session?.status === "error"
+      );
+    });
+    expect(
+      (await harness.readModel()).threads.find((entry) => entry.id === targetThreadId)?.session
+        ?.pendingForkFromThreadId,
+    ).toBe(sourceThreadId);
+
+    await harness.runEffect(
+      harness.engine.dispatch({
+        type: "thread.turn.start",
+        commandId: CommandId.make("cmd-turn-start-side-chat-retry"),
+        threadId: targetThreadId,
+        message: {
+          messageId: asMessageId("user-message-side-chat-retry"),
+          role: "user",
+          text: "retry",
+          attachments: [],
+        },
+        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        runtimeMode: "approval-required",
+        createdAt: "2026-01-01T00:00:01.000Z",
+      }),
+    );
+
+    await waitFor(() => harness.sendTurn.mock.calls.length === 1);
+    expect(harness.forkSession).toHaveBeenCalledTimes(2);
+    expect(harness.forkSession.mock.calls[1]?.[0]).toBe(sourceThreadId);
+    expect(harness.startSession).not.toHaveBeenCalled();
+    expect(
+      (await harness.readModel()).threads.find((entry) => entry.id === targetThreadId)?.session
+        ?.pendingForkFromThreadId,
+    ).toBeUndefined();
+  });
+
   effectIt.effect("projects starting before a slow provider session finishes", () =>
     Effect.gen(function* () {
       const releaseStart = yield* Deferred.make<void>();

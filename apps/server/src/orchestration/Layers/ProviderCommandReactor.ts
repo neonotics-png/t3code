@@ -410,6 +410,7 @@ const make = Effect.gen(function* () {
     readonly threadId: ThreadId;
     readonly detail: string;
     readonly createdAt: string;
+    readonly pendingForkFromThreadId?: ThreadId;
   }) {
     const thread = yield* resolveThread(input.threadId);
     if (!thread) {
@@ -425,6 +426,9 @@ const make = Effect.gen(function* () {
           providerInstanceId: thread.modelSelection.instanceId,
           runtimeMode: thread.runtimeMode,
         }),
+        ...(input.pendingForkFromThreadId !== undefined
+          ? { pendingForkFromThreadId: input.pendingForkFromThreadId }
+          : {}),
         status: session?.status === "stopped" ? "stopped" : "error",
         activeTurnId: null,
         lastError: input.detail,
@@ -524,6 +528,25 @@ const make = Effect.gen(function* () {
         : thread.modelSelection.instanceId;
     const desiredModelSelection = requestedModelSelection ?? thread.modelSelection;
     const desiredInstanceId = desiredModelSelection.instanceId;
+    const pendingForkFromThreadId =
+      options?.forkFromThreadId ?? thread.session?.pendingForkFromThreadId;
+    if (options?.pendingTurnStart === true && thread.session?.status !== "running") {
+      yield* setThreadSession({
+        threadId,
+        session: {
+          threadId,
+          status: "starting",
+          providerName: activeSession?.provider ?? thread.session?.providerName ?? null,
+          providerInstanceId: activeSession?.providerInstanceId ?? desiredInstanceId,
+          ...(pendingForkFromThreadId !== undefined ? { pendingForkFromThreadId } : {}),
+          runtimeMode: desiredRuntimeMode,
+          activeTurnId: null,
+          lastError: null,
+          updatedAt: createdAt,
+        },
+        createdAt,
+      });
+    }
     const currentInfo = yield* providerService.getInstanceInfo(currentInstanceId).pipe(
       Effect.mapError(
         () =>
@@ -559,22 +582,6 @@ const make = Effect.gen(function* () {
       });
     }
     const preferredProvider: ProviderDriverKind = desiredDriverKind;
-    if (options?.pendingTurnStart === true && thread.session?.status !== "running") {
-      yield* setThreadSession({
-        threadId,
-        session: {
-          threadId,
-          status: "starting",
-          providerName: activeSession?.provider ?? preferredProvider,
-          providerInstanceId: activeSession?.providerInstanceId ?? desiredInstanceId,
-          runtimeMode: desiredRuntimeMode,
-          activeTurnId: null,
-          lastError: null,
-          updatedAt: createdAt,
-        },
-        createdAt,
-      });
-    }
     if (thread.session !== null) {
       yield* rejectStartedThreadModelChangeIfRequired({
         threadId,
@@ -728,8 +735,8 @@ const make = Effect.gen(function* () {
       return restartedSession.threadId;
     }
 
-    const startedSession = options?.forkFromThreadId
-      ? yield* providerService.forkSession(options.forkFromThreadId, {
+    const startedSession = pendingForkFromThreadId
+      ? yield* providerService.forkSession(pendingForkFromThreadId, {
           threadId,
           provider: preferredProvider,
           providerInstanceId: desiredInstanceId,
@@ -1108,6 +1115,8 @@ const make = Effect.gen(function* () {
 
     const isFirstUserMessageTurn =
       thread.messages.filter((entry) => entry.role === "user").length === 1;
+    const pendingForkFromThreadId =
+      event.payload.forkFromThreadId ?? thread.session?.pendingForkFromThreadId;
     if (isFirstUserMessageTurn) {
       const project = yield* resolveProject(thread.projectId);
       const generationCwd =
@@ -1146,6 +1155,7 @@ const make = Effect.gen(function* () {
         threadId: event.payload.threadId,
         detail,
         createdAt: event.payload.createdAt,
+        ...(pendingForkFromThreadId !== undefined ? { pendingForkFromThreadId } : {}),
       }).pipe(
         Effect.flatMap(() =>
           appendProviderFailureActivity({

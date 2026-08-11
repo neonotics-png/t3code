@@ -16,6 +16,8 @@ import {
   DESKTOP_ELECTRON_LANGUAGES,
   DESKTOP_FILE_EXCLUSIONS,
   DESKTOP_EXTRA_RESOURCES,
+  DesktopBuildVariantStampError,
+  encodeDesktopBuildVariantStamp,
   InvalidMacPasskeyRpDomainError,
   InvalidMacPasskeyPublishableKeyError,
   InvalidMockUpdateServerPortError,
@@ -44,6 +46,7 @@ import {
   resolvePackageManagerUserAgent,
   stageLinuxIconSize,
   STAGE_INSTALL_ARGS,
+  validateDesktopBuildVariantStamp,
   WINDOWS_ASAR_UNPACK,
 } from "./build-desktop-artifact.ts";
 import { BRAND_ASSET_PATHS } from "./lib/brand-assets.ts";
@@ -98,6 +101,27 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     assert.equal(resolveDesktopProductName("0.0.17", "side"), "T3 Code Side");
     assert.equal(resolveDesktopAppId("side"), "com.neonotics.t3codeside");
   });
+
+  it.effect("rejects skipped desktop builds compiled for another variant", () =>
+    Effect.gen(function* () {
+      yield* validateDesktopBuildVariantStamp({
+        raw: encodeDesktopBuildVariantStamp("side"),
+        expected: "side",
+        stampPath: "/dist/desktop-build-variant.json",
+      });
+
+      const error = yield* Effect.flip(
+        validateDesktopBuildVariantStamp({
+          raw: encodeDesktopBuildVariantStamp("standard"),
+          expected: "side",
+          stampPath: "/dist/desktop-build-variant.json",
+        }),
+      );
+      assert.instanceOf(error, DesktopBuildVariantStampError);
+      assert.equal(error.reason, "mismatch");
+      assert.equal(error.actual, "standard");
+    }),
+  );
 
   it("prepends macOS SDK C++ headers without duplicating them", () => {
     const sdkHeaders = "/Applications/Xcode.app/SDK/usr/include/c++/v1";

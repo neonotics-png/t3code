@@ -41,10 +41,14 @@ import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process";
 const LINUX_ICON_SIZES = [16, 22, 24, 32, 48, 64, 128, 256, 512] as const;
 const STANDARD_DESKTOP_APP_ID = "com.t3tools.t3code";
 const SIDE_DESKTOP_APP_ID = "com.neonotics.t3codeside";
+const DESKTOP_BUILD_VARIANT_STAMP_FILE = "desktop-build-variant.json";
 const APPLE_TEAM_ID_PATTERN = /^[A-Z0-9]{10}$/u;
 
 const BuildPlatform = Schema.Literals(["mac", "linux", "win"]);
 const BuildArch = Schema.Literals(["arm64", "x64", "universal"]);
+const DesktopBuildVariantStamp = Schema.Struct({
+  variant: Schema.Literals(["standard", "side"]),
+});
 
 const WorkspaceConfig = Schema.Struct({
   catalog: Schema.optional(Schema.Record(Schema.String, Schema.String)),
@@ -393,6 +397,51 @@ export class MissingDesktopBuildInputError extends Schema.TaggedErrorClass<Missi
     return `Missing ${desktopBuildInputArtifactNames[this.artifact]} at ${this.artifactPath}. Run '${this.buildCommand}' first.`;
   }
 }
+
+export class DesktopBuildVariantStampError extends Schema.TaggedErrorClass<DesktopBuildVariantStampError>()(
+  "DesktopBuildVariantStampError",
+  {
+    reason: Schema.Literals(["missing", "invalid", "mismatch"]),
+    expected: Schema.Literals(["standard", "side"]),
+    actual: Schema.NullOr(Schema.Literals(["standard", "side"])),
+    stampPath: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `Desktop build variant stamp is ${this.reason} at ${this.stampPath}.`;
+  }
+}
+
+export function encodeDesktopBuildVariantStamp(variant: DesktopBuildVariant): string {
+  return `${JSON.stringify({ variant })}\n`;
+}
+
+export const validateDesktopBuildVariantStamp = Effect.fn("validateDesktopBuildVariantStamp")(
+  function* (input: {
+    readonly raw: string;
+    readonly expected: DesktopBuildVariant;
+    readonly stampPath: string;
+  }) {
+    const stamp = yield* Effect.try({
+      try: () => Schema.decodeUnknownSync(DesktopBuildVariantStamp)(JSON.parse(input.raw)),
+      catch: () =>
+        new DesktopBuildVariantStampError({
+          reason: "invalid",
+          expected: input.expected,
+          actual: null,
+          stampPath: input.stampPath,
+        }),
+    });
+    if (stamp.variant !== input.expected) {
+      return yield* new DesktopBuildVariantStampError({
+        reason: "mismatch",
+        expected: input.expected,
+        actual: stamp.variant,
+        stampPath: input.stampPath,
+      });
+    }
+  },
+);
 
 export class MacProvisioningProfileNotFoundError extends Schema.TaggedErrorClass<MacProvisioningProfileNotFoundError>()(
   "MacProvisioningProfileNotFoundError",
@@ -1888,6 +1937,41 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
       });
     }
   }
+
+  const desktopBuildVariantStampPath = path.join(
+    distDirs.desktopDist,
+    DESKTOP_BUILD_VARIANT_STAMP_FILE,
+  );
+  if (!options.skipBuild) {
+    yield* fs.writeFileString(
+      desktopBuildVariantStampPath,
+      encodeDesktopBuildVariantStamp(options.variant),
+    );
+  }
+  if (!(yield* fs.exists(desktopBuildVariantStampPath))) {
+    return yield* new DesktopBuildVariantStampError({
+      reason: "missing",
+      expected: options.variant,
+      actual: null,
+      stampPath: desktopBuildVariantStampPath,
+    });
+  }
+  const desktopBuildVariantStamp = yield* fs.readFileString(desktopBuildVariantStampPath).pipe(
+    Effect.mapError(
+      () =>
+        new DesktopBuildVariantStampError({
+          reason: "invalid",
+          expected: options.variant,
+          actual: null,
+          stampPath: desktopBuildVariantStampPath,
+        }),
+    ),
+  );
+  yield* validateDesktopBuildVariantStamp({
+    raw: desktopBuildVariantStamp,
+    expected: options.variant,
+    stampPath: desktopBuildVariantStampPath,
+  });
 
   if (!(yield* fs.exists(bundledClientEntry))) {
     return yield* new MissingDesktopBuildInputError({
