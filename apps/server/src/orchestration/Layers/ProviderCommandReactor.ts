@@ -410,7 +410,7 @@ const make = Effect.gen(function* () {
     readonly threadId: ThreadId;
     readonly detail: string;
     readonly createdAt: string;
-    readonly pendingForkFromThreadId?: ThreadId;
+    readonly pendingForkFromThreadId?: ThreadId | null;
   }) {
     const thread = yield* resolveThread(input.threadId);
     if (!thread) {
@@ -756,8 +756,6 @@ const make = Effect.gen(function* () {
     readonly attachments?: ReadonlyArray<ChatAttachment>;
     readonly modelSelection?: ModelSelection;
     readonly interactionMode?: "default" | "plan";
-    readonly forkFromThreadId?: ThreadId;
-    readonly createdAt: string;
   }) {
     const thread = yield* resolveThread(input.threadId);
     if (!thread) {
@@ -765,11 +763,6 @@ const make = Effect.gen(function* () {
         new Error(`Thread '${input.threadId}' was not found in read model.`),
       );
     }
-    yield* ensureSessionForThread(input.threadId, input.createdAt, {
-      ...(input.modelSelection !== undefined ? { modelSelection: input.modelSelection } : {}),
-      ...(input.forkFromThreadId !== undefined ? { forkFromThreadId: input.forkFromThreadId } : {}),
-      pendingTurnStart: true,
-    });
     if (input.modelSelection !== undefined) {
       threadModelSelections.set(input.threadId, input.modelSelection);
     }
@@ -1147,7 +1140,10 @@ const make = Effect.gen(function* () {
       }
     }
 
-    const handleTurnStartFailure = (cause: Cause.Cause<unknown>) => {
+    const handleTurnStartFailure = (
+      cause: Cause.Cause<unknown>,
+      forkRecovery: ThreadId | null | undefined,
+    ) => {
       if (Cause.hasInterruptsOnly(cause)) {
         return Effect.void;
       }
@@ -1156,7 +1152,7 @@ const make = Effect.gen(function* () {
         threadId: event.payload.threadId,
         detail,
         createdAt: event.payload.createdAt,
-        ...(pendingForkFromThreadId !== undefined ? { pendingForkFromThreadId } : {}),
+        ...(forkRecovery !== undefined ? { pendingForkFromThreadId: forkRecovery } : {}),
       }).pipe(
         Effect.flatMap(() =>
           appendProviderFailureActivity({
@@ -1173,7 +1169,7 @@ const make = Effect.gen(function* () {
     };
 
     const recoverTurnStartFailure = (cause: Cause.Cause<unknown>) =>
-      handleTurnStartFailure(cause).pipe(
+      handleTurnStartFailure(cause, null).pipe(
         Effect.catchCause((recoveryCause) =>
           Effect.logWarning("provider command reactor failed to recover turn start failure", {
             eventType: event.type,
@@ -1184,6 +1180,28 @@ const make = Effect.gen(function* () {
         ),
       );
 
+    const sessionEstablished = yield* ensureSessionForThread(
+      event.payload.threadId,
+      event.payload.createdAt,
+      {
+        ...(event.payload.modelSelection !== undefined
+          ? { modelSelection: event.payload.modelSelection }
+          : {}),
+        ...(event.payload.forkFromThreadId !== undefined
+          ? { forkFromThreadId: event.payload.forkFromThreadId }
+          : {}),
+        pendingTurnStart: true,
+      },
+    ).pipe(
+      Effect.as(true),
+      Effect.catchCause((cause) =>
+        handleTurnStartFailure(cause, pendingForkFromThreadId).pipe(Effect.as(false)),
+      ),
+    );
+    if (!sessionEstablished) {
+      return;
+    }
+
     const sendTurnRequest = yield* buildSendTurnRequestForThread({
       threadId: event.payload.threadId,
       messageText: message.text,
@@ -1191,14 +1209,12 @@ const make = Effect.gen(function* () {
       ...(event.payload.modelSelection !== undefined
         ? { modelSelection: event.payload.modelSelection }
         : {}),
-      ...(event.payload.forkFromThreadId !== undefined
-        ? { forkFromThreadId: event.payload.forkFromThreadId }
-        : {}),
       interactionMode: event.payload.interactionMode,
-      createdAt: event.payload.createdAt,
     }).pipe(
       Effect.map(Option.some),
-      Effect.catchCause((cause) => handleTurnStartFailure(cause).pipe(Effect.as(Option.none()))),
+      Effect.catchCause((cause) =>
+        handleTurnStartFailure(cause, null).pipe(Effect.as(Option.none())),
+      ),
     );
 
     if (Option.isNone(sendTurnRequest)) {
