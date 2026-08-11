@@ -529,7 +529,7 @@ const make = Effect.gen(function* () {
     const desiredModelSelection = requestedModelSelection ?? thread.modelSelection;
     const desiredInstanceId = desiredModelSelection.instanceId;
     const pendingForkFromThreadId =
-      options?.forkFromThreadId ?? thread.session?.pendingForkFromThreadId;
+      options?.forkFromThreadId ?? thread.session?.pendingForkFromThreadId ?? undefined;
     if (options?.pendingTurnStart === true && thread.session?.status !== "running") {
       yield* setThreadSession({
         threadId,
@@ -658,6 +658,7 @@ const make = Effect.gen(function* () {
                 : mapProviderSessionStatusToOrchestrationStatus(session.status),
             providerName: session.provider,
             providerInstanceId: session.providerInstanceId,
+            pendingForkFromThreadId: null,
             runtimeMode: desiredRuntimeMode,
             // Provider turn ids are not orchestration turn ids.
             activeTurnId: null,
@@ -1116,7 +1117,7 @@ const make = Effect.gen(function* () {
     const isFirstUserMessageTurn =
       thread.messages.filter((entry) => entry.role === "user").length === 1;
     const pendingForkFromThreadId =
-      event.payload.forkFromThreadId ?? thread.session?.pendingForkFromThreadId;
+      event.payload.forkFromThreadId ?? thread.session?.pendingForkFromThreadId ?? undefined;
     if (isFirstUserMessageTurn) {
       const project = yield* resolveProject(thread.projectId);
       const generationCwd =

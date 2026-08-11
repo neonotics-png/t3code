@@ -47,7 +47,11 @@ const makeProjectionThreadSessionRepository = Effect.gen(function* () {
           status = excluded.status,
           provider_name = excluded.provider_name,
           provider_instance_id = excluded.provider_instance_id,
-          pending_fork_from_thread_id = excluded.pending_fork_from_thread_id,
+          pending_fork_from_thread_id = CASE
+            WHEN ${row.pendingForkFromThreadId === undefined ? 1 : 0} = 1
+              THEN projection_thread_sessions.pending_fork_from_thread_id
+            ELSE excluded.pending_fork_from_thread_id
+          END,
           runtime_mode = excluded.runtime_mode,
           active_turn_id = excluded.active_turn_id,
           last_error = excluded.last_error,

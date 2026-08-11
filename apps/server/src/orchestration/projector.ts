@@ -562,12 +562,20 @@ export function projectEvent(
           return nextBase;
         }
 
-        const session: OrchestrationSession = yield* decodeForEvent(
+        const decodedSession: OrchestrationSession = yield* decodeForEvent(
           OrchestrationSession,
           payload.session,
           event.type,
           "session",
         );
+        const session: OrchestrationSession =
+          decodedSession.pendingForkFromThreadId === undefined &&
+          thread.session?.pendingForkFromThreadId !== undefined
+            ? {
+                ...decodedSession,
+                pendingForkFromThreadId: thread.session.pendingForkFromThreadId,
+              }
+            : decodedSession;
 
         // Leaving the "running" session status is the turn-end signal: settle
         // a still-running latest turn so its duration reflects the whole turn.

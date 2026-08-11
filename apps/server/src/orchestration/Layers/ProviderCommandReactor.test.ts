@@ -725,6 +725,29 @@ describe("ProviderCommandReactor", () => {
 
     await harness.runEffect(
       harness.engine.dispatch({
+        type: "thread.session.set",
+        commandId: CommandId.make("cmd-runtime-session-error-after-fork-failure"),
+        threadId: targetThreadId,
+        session: {
+          threadId: targetThreadId,
+          status: "error",
+          providerName: "codex",
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          runtimeMode: "approval-required",
+          activeTurnId: null,
+          lastError: "queued runtime error",
+          updatedAt: "2026-01-01T00:00:00.500Z",
+        },
+        createdAt: "2026-01-01T00:00:00.500Z",
+      }),
+    );
+    expect(
+      (await harness.readModel()).threads.find((entry) => entry.id === targetThreadId)?.session
+        ?.pendingForkFromThreadId,
+    ).toBe(sourceThreadId);
+
+    await harness.runEffect(
+      harness.engine.dispatch({
         type: "thread.turn.start",
         commandId: CommandId.make("cmd-turn-start-side-chat-retry"),
         threadId: targetThreadId,
