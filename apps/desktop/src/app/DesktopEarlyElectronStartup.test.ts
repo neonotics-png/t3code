@@ -86,6 +86,18 @@ describe("DesktopEarlyElectronStartup", () => {
     });
   });
 
+  it("uses the Side WM class before Electron is ready", () => {
+    const options = resolveEarlyLinuxElectronOptions({
+      env: {},
+      homeDirectory: "/home/user",
+      joinPath,
+      readFileString: () => JSON.stringify({ linuxPasswordStore: "auto" }),
+      buildVariant: "side",
+    });
+
+    assert.equal(options.linuxWmClass, "t3code-side");
+  });
+
   it("keeps implicit development state under ~/.t3/dev when T3CODE_HOME is unset", () => {
     const preference = resolveEarlyLinuxPasswordStorePreference({
       env: {

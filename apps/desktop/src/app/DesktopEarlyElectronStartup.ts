@@ -14,6 +14,10 @@ import {
   resolveDesktopStateDir,
   type JoinPath,
 } from "./DesktopStatePaths.ts";
+import {
+  resolveDesktopLinuxWmClass,
+  type DesktopBuildVariant,
+} from "./DesktopBuildVariant.ts";
 
 interface EarlyDesktopSettingsInput {
   readonly env: NodeJS.ProcessEnv;
@@ -22,7 +26,9 @@ interface EarlyDesktopSettingsInput {
   readonly readFileString: (path: string) => string;
 }
 
-type EarlyLinuxElectronOptionsInput = EarlyDesktopSettingsInput;
+interface EarlyLinuxElectronOptionsInput extends EarlyDesktopSettingsInput {
+  readonly buildVariant?: DesktopBuildVariant;
+}
 
 export interface EarlyLinuxElectronOptions {
   readonly linuxWmClass: string;
@@ -81,7 +87,10 @@ export function resolveEarlyLinuxElectronOptions(
 ): EarlyLinuxElectronOptions {
   const preference = resolveEarlyLinuxPasswordStorePreference(input);
   return {
-    linuxWmClass: isDevelopmentEnvironment(input.env) ? "t3code-dev" : "t3code",
+    linuxWmClass: resolveDesktopLinuxWmClass(
+      input.buildVariant ?? "standard",
+      isDevelopmentEnvironment(input.env),
+    ),
     passwordStore: resolveLinuxPasswordStoreSwitch({
       preference,
       env: input.env,
