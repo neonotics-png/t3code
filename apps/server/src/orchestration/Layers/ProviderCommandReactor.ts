@@ -696,6 +696,9 @@ const make = Effect.gen(function* () {
         !shouldRestartForModelChange &&
         !shouldRestartForModelSelectionChange
       ) {
+        if (pendingForkFromThreadId !== undefined && activeSession !== undefined) {
+          yield* bindSessionToThread(activeSession);
+        }
         return existingSessionThreadId;
       }
 

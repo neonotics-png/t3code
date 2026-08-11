@@ -237,6 +237,7 @@ import {
 import { vcsEnvironment } from "../state/vcs";
 import { useEnvironments, usePrimaryEnvironment } from "../state/environments";
 import {
+  useAllEnvironmentShellsBootstrapped,
   useProject,
   useProjects,
   useThread,
@@ -1428,6 +1429,7 @@ function ChatViewContent(props: ChatViewProps) {
   const storeSetActiveTerminal = useTerminalUiStateStore((s) => s.setActiveTerminal);
   const storeCloseTerminal = useTerminalUiStateStore((s) => s.closeTerminal);
   const serverThreadRefs = useThreadRefs();
+  const allEnvironmentShellsBootstrapped = useAllEnvironmentShellsBootstrapped();
   const serverThreadKeys = useMemo(() => serverThreadRefs.map(scopedThreadKey), [serverThreadRefs]);
   const draftThreadsByThreadKey = useComposerDraftStore((store) => store.draftThreadsByThreadKey);
   const draftThreadKeys = useMemo(
@@ -1581,6 +1583,15 @@ function ChatViewContent(props: ChatViewProps) {
     [activeThreadEnvironmentId, activeThreadId],
   );
   const activeThreadKey = activeThreadRef ? scopedThreadKey(activeThreadRef) : null;
+  const activeEnvironmentThreadIds = useMemo(
+    () =>
+      activeThreadRef === null
+        ? []
+        : serverThreadRefs.flatMap((threadRef) =>
+            threadRef.environmentId === activeThreadRef.environmentId ? [threadRef.threadId] : [],
+          ),
+    [activeThreadRef, serverThreadRefs],
+  );
   const [timelineAnchor, setTimelineAnchor] = useState<{
     readonly threadKey: string | null;
     readonly messageId: MessageId | null;
@@ -1642,6 +1653,13 @@ function ChatViewContent(props: ChatViewProps) {
       .getState()
       .reconcileBrowserSurfaces(activeThreadRef, Object.keys(activePreviewState.sessions));
   }, [activePreviewState.sessions, activeThreadRef]);
+
+  useEffect(() => {
+    if (!activeThreadRef || !allEnvironmentShellsBootstrapped) return;
+    useRightPanelStore
+      .getState()
+      .reconcileSideChatSurfaces(activeThreadRef, activeEnvironmentThreadIds);
+  }, [activeEnvironmentThreadIds, activeThreadRef, allEnvironmentShellsBootstrapped]);
 
   useEffect(() => {
     if (!activeThreadRef || !activePreviewMiniPlayer) return;

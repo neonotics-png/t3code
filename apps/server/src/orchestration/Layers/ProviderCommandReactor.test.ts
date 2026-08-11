@@ -857,6 +857,123 @@ describe("ProviderCommandReactor", () => {
     expect(harness.startSession).toHaveBeenCalledTimes(1);
   });
 
+  it("binds a recovered active side-chat runtime before continuing", async () => {
+    const harness = await createHarness();
+    const sourceThreadId = ThreadId.make("thread-1");
+    const targetThreadId = ThreadId.make("thread-side-chat-recovered-runtime");
+    const recoveredSession: ProviderSession = {
+      provider: ProviderDriverKind.make("codex"),
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      status: "ready",
+      runtimeMode: "approval-required",
+      cwd: "/tmp/provider-project",
+      model: "gpt-5-codex",
+      threadId: targetThreadId,
+      resumeCursor: { child: "recovered" },
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    };
+    harness.forkSession.mockImplementationOnce(() =>
+      Effect.fail(
+        new ProviderAdapterRequestError({
+          provider: "codex",
+          method: "thread.fork",
+          detail: "binding failed after runtime registration",
+        }),
+      ),
+    );
+
+    await harness.runEffect(
+      harness.engine.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("cmd-thread-create-side-chat-recovered-runtime"),
+        threadId: targetThreadId,
+        projectId: asProjectId("project-1"),
+        title: "BTW: recover runtime",
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("codex"),
+          model: "gpt-5-codex",
+        },
+        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        runtimeMode: "approval-required",
+        branch: null,
+        worktreePath: null,
+        createdAt: "2026-01-01T00:00:00.000Z",
+      }),
+    );
+    await harness.runEffect(
+      harness.engine.dispatch({
+        type: "thread.turn.start",
+        commandId: CommandId.make("cmd-turn-start-side-chat-recovered-runtime-fails"),
+        threadId: targetThreadId,
+        forkFromThreadId: sourceThreadId,
+        message: {
+          messageId: asMessageId("user-message-side-chat-recovered-runtime-fails"),
+          role: "user",
+          text: "recover this runtime",
+          attachments: [],
+        },
+        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        runtimeMode: "approval-required",
+        createdAt: "2026-01-01T00:00:00.000Z",
+      }),
+    );
+
+    await waitFor(async () => {
+      const readModel = await harness.readModel();
+      return (
+        readModel.threads.find((entry) => entry.id === targetThreadId)?.session?.status === "error"
+      );
+    });
+    harness.runtimeSessions.push(recoveredSession);
+    await harness.runEffect(
+      harness.engine.dispatch({
+        type: "thread.turn.start",
+        commandId: CommandId.make("cmd-turn-start-side-chat-recovered-runtime-retry"),
+        threadId: targetThreadId,
+        message: {
+          messageId: asMessageId("user-message-side-chat-recovered-runtime-retry"),
+          role: "user",
+          text: "continue in recovered runtime",
+          attachments: [],
+        },
+        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        runtimeMode: "approval-required",
+        createdAt: "2026-01-01T00:00:01.000Z",
+      }),
+    );
+
+    await waitFor(() => harness.sendTurn.mock.calls.length === 1);
+    expect(harness.forkSession).toHaveBeenCalledTimes(1);
+    expect(harness.startSession).not.toHaveBeenCalled();
+    expect(
+      (await harness.readModel()).threads.find((entry) => entry.id === targetThreadId)?.session
+        ?.pendingForkFromThreadId,
+    ).toBeUndefined();
+
+    harness.runtimeSessions.splice(0, harness.runtimeSessions.length);
+    await harness.runEffect(
+      harness.engine.dispatch({
+        type: "thread.turn.start",
+        commandId: CommandId.make("cmd-turn-start-side-chat-recovered-runtime-after-restart"),
+        threadId: targetThreadId,
+        message: {
+          messageId: asMessageId("user-message-side-chat-recovered-runtime-after-restart"),
+          role: "user",
+          text: "continue after restart",
+          attachments: [],
+        },
+        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        runtimeMode: "approval-required",
+        createdAt: "2026-01-01T00:00:02.000Z",
+      }),
+    );
+
+    await waitFor(() => harness.sendTurn.mock.calls.length === 2);
+    expect(harness.forkSession).toHaveBeenCalledTimes(1);
+    expect(harness.startSession).toHaveBeenCalledTimes(1);
+  });
+
   effectIt.effect("projects starting before a slow provider session finishes", () =>
     Effect.gen(function* () {
       const releaseStart = yield* Deferred.make<void>();

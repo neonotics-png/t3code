@@ -235,6 +235,36 @@ describe("rightPanelStore", () => {
     });
   });
 
+  it("removes side chats whose child threads are no longer active", () => {
+    const activeChildId = ThreadId.make("thread-side-chat-active");
+    const removedChildId = ThreadId.make("thread-side-chat-removed");
+    useRightPanelStore.getState().open(refA, "agents");
+    useRightPanelStore.getState().openSideChat(refA, activeChildId, "BTW: active");
+    useRightPanelStore.getState().openSideChat(refA, removedChildId, "BTW: removed");
+
+    useRightPanelStore.getState().reconcileSideChatSurfaces(refA, [activeChildId]);
+    expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA)).toEqual({
+      isOpen: true,
+      activeSurfaceId: "side-chat:thread-side-chat-active",
+      surfaces: [
+        { id: "agents", kind: "agents" },
+        {
+          id: "side-chat:thread-side-chat-active",
+          kind: "side-chat",
+          threadId: activeChildId,
+          title: "BTW: active",
+        },
+      ],
+    });
+
+    useRightPanelStore.getState().reconcileSideChatSurfaces(refA, []);
+    expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA)).toEqual({
+      isOpen: true,
+      activeSurfaceId: "agents",
+      surfaces: [{ id: "agents", kind: "agents" }],
+    });
+  });
+
   it("keeps valid persisted side chats and drops malformed ones", () => {
     expect(
       migratePersistedRightPanelState({
