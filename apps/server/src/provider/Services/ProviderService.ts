@@ -44,6 +44,12 @@ export interface ProviderServiceShape {
     input: ProviderSessionStartInput,
   ) => Effect.Effect<ProviderSession, ProviderServiceError>;
 
+  /** Fork a provider-native source thread and start the independent target session. */
+  readonly forkSession: (
+    sourceThreadId: ThreadId,
+    input: ProviderSessionStartInput,
+  ) => Effect.Effect<ProviderSession, ProviderServiceError>;
+
   /**
    * Send a provider turn.
    */

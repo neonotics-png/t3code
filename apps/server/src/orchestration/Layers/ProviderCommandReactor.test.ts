@@ -229,12 +229,43 @@ describe("ProviderCommandReactor", () => {
         ),
       );
     });
-    const sendTurn = vi.fn((_: unknown) =>
-      Effect.succeed({
-        threadId: ThreadId.make("thread-1"),
-        turnId: asTurnId("turn-1"),
+    const forkSession = vi.fn<ProviderServiceShape["forkSession"]>((sourceThreadId, input) =>
+      Effect.sync(() => {
+        const session: ProviderSession = {
+          provider:
+            input.provider ??
+            ProviderDriverKind.make(input.modelSelection?.instanceId ?? modelSelection.instanceId),
+          ...(input.providerInstanceId !== undefined
+            ? { providerInstanceId: input.providerInstanceId }
+            : {}),
+          status: "ready",
+          runtimeMode: input.runtimeMode,
+          ...(input.cwd !== undefined ? { cwd: input.cwd } : {}),
+          ...(input.modelSelection?.model !== undefined
+            ? { model: input.modelSelection.model }
+            : {}),
+          threadId: input.threadId,
+          resumeCursor: { forkFromThreadId: sourceThreadId },
+          createdAt: now,
+          updatedAt: now,
+        };
+        runtimeSessions.push(session);
+        return session;
       }),
     );
+    const sendTurn = vi.fn((input: unknown) => {
+      const threadId =
+        typeof input === "object" &&
+        input !== null &&
+        "threadId" in input &&
+        typeof input.threadId === "string"
+          ? ThreadId.make(input.threadId)
+          : ThreadId.make("thread-1");
+      return Effect.succeed({
+        threadId,
+        turnId: asTurnId(`turn-${String(threadId)}`),
+      });
+    });
     const interruptTurn = vi.fn((_: unknown) => Effect.void);
     const respondToRequest = vi.fn<ProviderServiceShape["respondToRequest"]>(() => Effect.void);
     const respondToUserInput = vi.fn<ProviderServiceShape["respondToUserInput"]>(() => Effect.void);
@@ -310,6 +341,7 @@ describe("ProviderCommandReactor", () => {
     const unsupported = () => Effect.die(new Error("Unsupported provider call in test")) as never;
     const service: ProviderServiceShape = {
       startSession: startSession as ProviderServiceShape["startSession"],
+      forkSession,
       sendTurn: sendTurn as ProviderServiceShape["sendTurn"],
       interruptTurn: interruptTurn as ProviderServiceShape["interruptTurn"],
       respondToRequest: respondToRequest as ProviderServiceShape["respondToRequest"],
@@ -493,6 +525,7 @@ describe("ProviderCommandReactor", () => {
       engine,
       readModel: () => Effect.runPromise(snapshotQuery.getSnapshot()),
       startSession,
+      forkSession,
       sendTurn,
       interruptTurn,
       respondToRequest,
@@ -550,6 +583,82 @@ describe("ProviderCommandReactor", () => {
     expect(thread?.session?.threadId).toBe("thread-1");
     expect(thread?.session?.status).toBe("starting");
     expect(thread?.session?.runtimeMode).toBe("approval-required");
+  });
+
+  it("forks a side-chat provider session before sending its first turn", async () => {
+    const harness = await createHarness();
+    const now = "2026-01-01T00:00:00.000Z";
+    const sourceThreadId = ThreadId.make("thread-1");
+    const targetThreadId = ThreadId.make("thread-side-chat");
+
+    await harness.runEffect(
+      harness.engine.dispatch({
+        type: "thread.turn.start",
+        commandId: CommandId.make("cmd-turn-start-fork-source"),
+        threadId: sourceThreadId,
+        message: {
+          messageId: asMessageId("user-message-fork-source"),
+          role: "user",
+          text: "main conversation",
+          attachments: [],
+        },
+        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        runtimeMode: "approval-required",
+        createdAt: now,
+      }),
+    );
+    await waitFor(() => harness.sendTurn.mock.calls.length === 1);
+
+    await harness.runEffect(
+      harness.engine.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("cmd-thread-create-side-chat"),
+        threadId: targetThreadId,
+        projectId: asProjectId("project-1"),
+        title: "BTW: explain this",
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("codex"),
+          model: "gpt-5-codex",
+        },
+        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        runtimeMode: "approval-required",
+        branch: null,
+        worktreePath: null,
+        createdAt: now,
+      }),
+    );
+    await harness.runEffect(
+      harness.engine.dispatch({
+        type: "thread.turn.start",
+        commandId: CommandId.make("cmd-turn-start-side-chat"),
+        threadId: targetThreadId,
+        forkFromThreadId: sourceThreadId,
+        message: {
+          messageId: asMessageId("user-message-side-chat"),
+          role: "user",
+          text: "explain this",
+          attachments: [],
+        },
+        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        runtimeMode: "approval-required",
+        createdAt: now,
+      }),
+    );
+
+    await waitFor(() => harness.forkSession.mock.calls.length === 1);
+    await waitFor(() => harness.sendTurn.mock.calls.length === 2);
+    expect(harness.startSession).toHaveBeenCalledTimes(1);
+    expect(harness.forkSession.mock.calls[0]?.[0]).toBe(sourceThreadId);
+    expect(harness.forkSession.mock.calls[0]?.[1]).toMatchObject({
+      threadId: targetThreadId,
+      provider: ProviderDriverKind.make("codex"),
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      cwd: "/tmp/provider-project",
+    });
+    expect(harness.sendTurn.mock.calls[1]?.[0]).toMatchObject({
+      threadId: targetThreadId,
+      input: "explain this",
+    });
   });
 
   effectIt.effect("projects starting before a slow provider session finishes", () =>
@@ -2806,7 +2915,7 @@ describe("ProviderCommandReactor", () => {
       ),
     );
 
-    await Effect.runPromise(
+    await harness.runEffect(
       harness.engine.dispatch({
         type: "thread.session.set",
         commandId: CommandId.make("cmd-session-set-for-user-input-error"),
@@ -2824,7 +2933,7 @@ describe("ProviderCommandReactor", () => {
       }),
     );
 
-    await Effect.runPromise(
+    await harness.runEffect(
       harness.engine.dispatch({
         type: "thread.activity.append",
         commandId: CommandId.make("cmd-user-input-requested"),
@@ -2857,7 +2966,7 @@ describe("ProviderCommandReactor", () => {
       }),
     );
 
-    await Effect.runPromise(
+    await harness.runEffect(
       harness.engine.dispatch({
         type: "thread.user-input.respond",
         commandId: CommandId.make("cmd-user-input-respond-stale"),

@@ -484,6 +484,7 @@ const make = Effect.gen(function* () {
     options?: {
       readonly modelSelection?: ModelSelection;
       readonly pendingTurnStart?: boolean;
+      readonly forkFromThreadId?: ThreadId;
     },
   ) {
     const thread = yield* resolveThread(threadId);
@@ -727,7 +728,16 @@ const make = Effect.gen(function* () {
       return restartedSession.threadId;
     }
 
-    const startedSession = yield* startProviderSession(undefined);
+    const startedSession = options?.forkFromThreadId
+      ? yield* providerService.forkSession(options.forkFromThreadId, {
+          threadId,
+          provider: preferredProvider,
+          providerInstanceId: desiredInstanceId,
+          ...(effectiveCwd ? { cwd: effectiveCwd } : {}),
+          modelSelection: desiredModelSelection,
+          runtimeMode: desiredRuntimeMode,
+        })
+      : yield* startProviderSession(undefined);
     yield* bindSessionToThread(startedSession);
     return startedSession.threadId;
   });
@@ -738,6 +748,7 @@ const make = Effect.gen(function* () {
     readonly attachments?: ReadonlyArray<ChatAttachment>;
     readonly modelSelection?: ModelSelection;
     readonly interactionMode?: "default" | "plan";
+    readonly forkFromThreadId?: ThreadId;
     readonly createdAt: string;
   }) {
     const thread = yield* resolveThread(input.threadId);
@@ -748,6 +759,7 @@ const make = Effect.gen(function* () {
     }
     yield* ensureSessionForThread(input.threadId, input.createdAt, {
       ...(input.modelSelection !== undefined ? { modelSelection: input.modelSelection } : {}),
+      ...(input.forkFromThreadId !== undefined ? { forkFromThreadId: input.forkFromThreadId } : {}),
       pendingTurnStart: true,
     });
     if (input.modelSelection !== undefined) {
@@ -1167,6 +1179,9 @@ const make = Effect.gen(function* () {
       ...(message.attachments !== undefined ? { attachments: message.attachments } : {}),
       ...(event.payload.modelSelection !== undefined
         ? { modelSelection: event.payload.modelSelection }
+        : {}),
+      ...(event.payload.forkFromThreadId !== undefined
+        ? { forkFromThreadId: event.payload.forkFromThreadId }
         : {}),
       interactionMode: event.payload.interactionMode,
       createdAt: event.payload.createdAt,

@@ -917,6 +917,25 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
         command,
         threadId: command.threadId,
       });
+      const forkSourceThread = command.forkFromThreadId
+        ? yield* requireThread({
+            readModel,
+            command,
+            threadId: command.forkFromThreadId,
+          })
+        : null;
+      if (forkSourceThread?.id === targetThread.id) {
+        return yield* new OrchestrationCommandInvariantError({
+          commandType: command.type,
+          detail: `Thread '${targetThread.id}' cannot fork from itself.`,
+        });
+      }
+      if (forkSourceThread && forkSourceThread.projectId !== targetThread.projectId) {
+        return yield* new OrchestrationCommandInvariantError({
+          commandType: command.type,
+          detail: `Fork source thread '${forkSourceThread.id}' belongs to a different project.`,
+        });
+      }
       const sourceProposedPlan = command.sourceProposedPlan;
       const sourceThread = sourceProposedPlan
         ? yield* requireThread({
@@ -979,6 +998,9 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
           ...(command.titleSeed !== undefined ? { titleSeed: command.titleSeed } : {}),
           runtimeMode: targetThread.runtimeMode,
           interactionMode: targetThread.interactionMode,
+          ...(command.forkFromThreadId !== undefined
+            ? { forkFromThreadId: command.forkFromThreadId }
+            : {}),
           ...(sourceProposedPlan !== undefined ? { sourceProposedPlan } : {}),
           createdAt: command.createdAt,
         },

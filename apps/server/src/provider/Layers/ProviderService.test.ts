@@ -115,6 +115,10 @@ function makeFakeCodexAdapter(provider: ProviderDriverKind = CODEX_DRIVER) {
     }),
   );
 
+  const forkThread = vi.fn((threadId: ThreadId) =>
+    Effect.succeed({ threadId: `provider-fork-${String(threadId)}` }),
+  );
+
   const sendTurn = vi.fn(
     (
       input: ProviderSendTurnInput,
@@ -209,6 +213,7 @@ function makeFakeCodexAdapter(provider: ProviderDriverKind = CODEX_DRIVER) {
       sessionModelSwitch: "in-session",
     },
     startSession,
+    forkThread,
     sendTurn,
     interruptTurn,
     respondToRequest,
@@ -244,6 +249,7 @@ function makeFakeCodexAdapter(provider: ProviderDriverKind = CODEX_DRIVER) {
     emit,
     updateSession,
     startSession,
+    forkThread,
     sendTurn,
     interruptTurn,
     respondToRequest,
@@ -854,6 +860,55 @@ it.effect(
 );
 
 routing.layer("ProviderServiceLive routing", (it) => {
+  it.effect("forks provider context into an independent target session", () =>
+    Effect.gen(function* () {
+      const provider = yield* ProviderService.ProviderService;
+      const sourceThreadId = asThreadId("thread-fork-source");
+      const targetThreadId = asThreadId("thread-fork-target");
+
+      yield* provider.startSession(sourceThreadId, {
+        provider: CODEX_DRIVER,
+        providerInstanceId: codexInstanceId,
+        threadId: sourceThreadId,
+        cwd: "/tmp/project",
+        runtimeMode: "full-access",
+      });
+      routing.codex.forkThread.mockClear();
+      routing.codex.startSession.mockClear();
+
+      const target = yield* provider.forkSession(sourceThreadId, {
+        provider: CODEX_DRIVER,
+        providerInstanceId: codexInstanceId,
+        threadId: targetThreadId,
+        cwd: "/tmp/project",
+        runtimeMode: "full-access",
+      });
+
+      assert.equal(target.threadId, targetThreadId);
+      assert.deepEqual(target.resumeCursor, {
+        threadId: `provider-fork-${String(sourceThreadId)}`,
+      });
+      assert.deepEqual(routing.codex.forkThread.mock.calls, [[sourceThreadId]]);
+      assert.equal(routing.codex.startSession.mock.calls.length, 1);
+      assert.deepEqual(routing.codex.startSession.mock.calls[0]?.[0]?.resumeCursor, {
+        threadId: `provider-fork-${String(sourceThreadId)}`,
+      });
+
+      const sessions = yield* provider.listSessions();
+      assert.equal(
+        sessions.some((session) => session.threadId === sourceThreadId),
+        true,
+      );
+      assert.equal(
+        sessions.some((session) => session.threadId === targetThreadId),
+        true,
+      );
+
+      yield* provider.stopSession({ threadId: targetThreadId });
+      yield* provider.stopSession({ threadId: sourceThreadId });
+    }),
+  );
+
   it.effect("routes provider operations and rollback conversation", () =>
     Effect.gen(function* () {
       const provider = yield* ProviderService.ProviderService;

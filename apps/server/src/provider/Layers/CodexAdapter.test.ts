@@ -83,6 +83,10 @@ class FakeCodexRuntime implements CodexSessionRuntimeShape {
       }),
   );
 
+  public readonly forkThreadImpl = vi.fn(() =>
+    Promise.resolve({ threadId: "provider-thread-fork-1" }),
+  );
+
   public readonly interruptTurnImpl = vi.fn(
     (_turnId?: TurnId): Promise<void> => Promise.resolve(undefined),
   );
@@ -130,6 +134,8 @@ class FakeCodexRuntime implements CodexSessionRuntimeShape {
   sendTurn(input: CodexSessionRuntimeSendTurnInput) {
     return Effect.promise(() => this.sendTurnImpl(input));
   }
+
+  forkThread = Effect.promise(() => this.forkThreadImpl());
 
   interruptTurn(turnId?: TurnId) {
     return Effect.promise(() => this.interruptTurnImpl(turnId));
@@ -357,6 +363,27 @@ sessionErrorLayer("CodexAdapterLive session errors", (it) => {
         effort: "high",
         serviceTier: "priority",
       });
+    }),
+  );
+
+  it.effect("delegates native thread forks to the source Codex runtime", () =>
+    Effect.gen(function* () {
+      const adapter = yield* CodexAdapter;
+      const threadId = asThreadId("fork-source");
+      yield* adapter.startSession({
+        provider: ProviderDriverKind.make("codex"),
+        threadId,
+        runtimeMode: "full-access",
+      });
+      const runtime = sessionRuntimeFactory.lastRuntime;
+      NodeAssert.ok(runtime);
+      runtime.forkThreadImpl.mockClear();
+      NodeAssert.ok(adapter.forkThread);
+
+      const resumeCursor = yield* adapter.forkThread(threadId);
+
+      NodeAssert.deepStrictEqual(resumeCursor, { threadId: "provider-thread-fork-1" });
+      NodeAssert.equal(runtime.forkThreadImpl.mock.calls.length, 1);
     }),
   );
 

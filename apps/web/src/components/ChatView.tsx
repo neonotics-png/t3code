@@ -148,6 +148,7 @@ import { PullRequestDetailPanel } from "./pullRequest/PullRequestDetailPanel";
 import { PullRequestDetailGhost } from "./pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "./pullRequest/PullRequestsUnavailableState";
 import { RightPanelTabs, type PullRequestTabStatus } from "./RightPanelTabs";
+import { SideChatPanel } from "./SideChatPanel";
 import { AgentsPanel } from "./AgentsPanel";
 import {
   deriveAgentPanelModel,
@@ -343,6 +344,7 @@ import {
   serverUpdateGuidance,
 } from "../versionSkew";
 import { useAssetUrls } from "../assets/assetUrls";
+import { buildSideChatTitle, parseSideChatPrompt } from "../sideChat.logic";
 
 const IMAGE_ONLY_BOOTSTRAP_PROMPT =
   "[User attached one or more images without additional text. Respond using the conversation context and the attached image(s).]";
@@ -4869,6 +4871,8 @@ function ChatViewContent(props: ChatViewProps) {
     },
   ) => {
     e?.preventDefault();
+    const sideChatPrompt = directAnnotation ? null : parseSideChatPrompt(promptRef.current);
+    const sideChatRequested = sideChatPrompt !== null;
     const notifyDirectAnnotationAttached = () => {
       if (!directAnnotation) return;
       toastManager.add(
@@ -4881,7 +4885,7 @@ function ChatViewContent(props: ChatViewProps) {
     };
     if (
       !activeThread ||
-      isSendBusy ||
+      (!sideChatRequested && isSendBusy) ||
       isConnecting ||
       threadDetailLoading ||
       sendInFlightRef.current
@@ -4959,6 +4963,118 @@ function ChatViewContent(props: ChatViewProps) {
         composerPreviewAnnotations.length +
         composerReviewComments.length,
     });
+    if (sideChatRequested) {
+      if (!sideChatPrompt) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "info",
+            title: "Add a side-chat question",
+            description: "Type your question after /btw or /side.",
+          }),
+        );
+        return;
+      }
+      if (!isServerThread || activeThread.session === null || activeThread.messages.length === 0) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "warning",
+            title: "Start the main thread first",
+            description: "A side chat needs an existing Codex conversation to fork.",
+          }),
+        );
+        return;
+      }
+      const sourceProvider = activeThread.session.providerName ?? ctxSelectedProvider;
+      if (sourceProvider !== "codex") {
+        toastManager.add(
+          stackedThreadToast({
+            type: "warning",
+            title: "Side chat needs Codex",
+            description: "Native conversation forks are currently available for Codex threads.",
+          }),
+        );
+        return;
+      }
+      if (
+        composerImages.length > 0 ||
+        sendableComposerTerminalContexts.length > 0 ||
+        composerElementContexts.length > 0 ||
+        composerPreviewAnnotations.length > 0 ||
+        composerReviewComments.length > 0
+      ) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "warning",
+            title: "Side chats are text-only",
+            description: "Remove attachments and context cards, then send the /btw question again.",
+          }),
+        );
+        return;
+      }
+      if (!activeProject || !activeThreadRef) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "warning",
+            title: "Project unavailable",
+            description: "Reconnect this project before starting a side chat.",
+          }),
+        );
+        return;
+      }
+
+      const sideThreadId = newThreadId();
+      const createdAt = new Date().toISOString();
+      const sideTitle = truncate(buildSideChatTitle(sideChatPrompt));
+      const sideModelSelection = activeThread.modelSelection;
+      sendInFlightRef.current = true;
+      const startResult = await startThreadTurn({
+        environmentId,
+        input: {
+          threadId: sideThreadId,
+          message: {
+            messageId: newMessageId(),
+            role: "user",
+            text: sideChatPrompt,
+            attachments: [],
+          },
+          modelSelection: sideModelSelection,
+          titleSeed: sideTitle,
+          runtimeMode: activeThread.runtimeMode,
+          interactionMode: "default",
+          forkFromThreadId: activeThread.id,
+          bootstrap: {
+            createThread: {
+              projectId: activeProject.id,
+              title: sideTitle,
+              modelSelection: sideModelSelection,
+              runtimeMode: activeThread.runtimeMode,
+              interactionMode: "default",
+              branch: activeThreadBranch,
+              worktreePath: activeThread.worktreePath,
+              createdAt,
+            },
+          },
+          createdAt,
+        },
+      });
+      sendInFlightRef.current = false;
+      if (startResult._tag === "Failure") {
+        if (!isAtomCommandInterrupted(startResult)) {
+          const error = squashAtomCommandFailure(startResult);
+          setThreadError(
+            activeThread.id,
+            error instanceof Error ? error.message : "Could not start the side chat.",
+          );
+        }
+        return;
+      }
+
+      promptRef.current = "";
+      clearComposerDraftContent(composerDraftTarget);
+      composerRef.current?.resetCursorState();
+      useRightPanelStore.getState().openSideChat(activeThreadRef, sideThreadId, sideTitle);
+      return;
+    }
     if (!directAnnotation && showPlanFollowUpPrompt && activeProposedPlan) {
       const followUp = resolvePlanFollowUpSubmission({
         draftText: trimmed,
@@ -6020,7 +6136,22 @@ function ChatViewContent(props: ChatViewProps) {
     </div>
   );
   const rightPanelContent = activeThreadRef ? (
-    activeRightPanelSurface?.kind === "preview" ? (
+    activeRightPanelSurface?.kind === "side-chat" ? (
+      <SideChatPanel
+        environmentId={activeThreadRef.environmentId}
+        threadId={activeRightPanelSurface.threadId}
+        cwd={gitCwd ?? activeWorkspaceRoot ?? undefined}
+        onOpenThread={() => {
+          void navigate({
+            to: "/$environmentId/$threadId",
+            params: {
+              environmentId: activeThreadRef.environmentId,
+              threadId: activeRightPanelSurface.threadId,
+            },
+          });
+        }}
+      />
+    ) : activeRightPanelSurface?.kind === "preview" ? (
       <Suspense fallback={null}>
         <PreviewPanel
           mode="embedded"

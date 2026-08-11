@@ -57,6 +57,12 @@ export interface ProviderAdapterShape<TError> {
   ) => Effect.Effect<ProviderSession, TError>;
 
   /**
+   * Fork an active provider-native thread and return resume state for the
+   * independent child. Providers without a native fork primitive omit this.
+   */
+  readonly forkThread?: (threadId: ThreadId) => Effect.Effect<unknown, TError>;
+
+  /**
    * Send a turn to an active provider session.
    */
   readonly sendTurn: (

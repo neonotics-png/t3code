@@ -661,6 +661,62 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
     },
   );
 
+  const forkSession: ProviderServiceMethod<"forkSession"> = Effect.fn("forkSession")(
+    function* (sourceThreadId, rawInput) {
+      const input = yield* decodeInputOrValidationError({
+        operation: "ProviderService.forkSession",
+        schema: ProviderSessionStartInput,
+        payload: rawInput,
+      });
+      if (input.threadId === sourceThreadId) {
+        return yield* toValidationError(
+          "ProviderService.forkSession",
+          `Thread '${sourceThreadId}' cannot fork into itself.`,
+        );
+      }
+
+      const targetInstanceId = yield* requireBindingInstanceId(
+        "ProviderService.forkSession",
+        input,
+      );
+      const source = yield* resolveRoutableSession({
+        threadId: sourceThreadId,
+        operation: "ProviderService.forkSession",
+        allowRecovery: true,
+      });
+      if (source.instanceId !== targetInstanceId) {
+        return yield* toValidationError(
+          "ProviderService.forkSession",
+          `Fork source '${sourceThreadId}' belongs to provider instance '${source.instanceId}', not '${targetInstanceId}'.`,
+        );
+      }
+      if (!source.adapter.forkThread) {
+        return yield* toValidationError(
+          "ProviderService.forkSession",
+          `Provider '${source.adapter.provider}' does not support side-chat thread forks.`,
+        );
+      }
+
+      yield* Effect.annotateCurrentSpan({
+        "provider.operation": "fork-session",
+        "provider.kind": source.adapter.provider,
+        "provider.instance_id": source.instanceId,
+        "provider.source_thread_id": sourceThreadId,
+        "provider.thread_id": input.threadId,
+      });
+      const resumeCursor = yield* source.adapter.forkThread(sourceThreadId);
+      const session = yield* startSession(input.threadId, {
+        ...input,
+        resumeCursor,
+      });
+      yield* analytics.record("provider.session.forked", {
+        provider: source.adapter.provider,
+        runtimeMode: input.runtimeMode,
+      });
+      return session;
+    },
+  );
+
   const sendTurn: ProviderServiceMethod<"sendTurn"> = Effect.fn("sendTurn")(function* (rawInput) {
     const parsed = yield* decodeInputOrValidationError({
       operation: "ProviderService.sendTurn",
@@ -1127,6 +1183,7 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
 
   return {
     startSession,
+    forkSession,
     sendTurn,
     interruptTurn,
     respondToRequest,

@@ -217,6 +217,66 @@ describe("rightPanelStore", () => {
     expect(selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, refB)).toBeNull();
   });
 
+  it("opens durable side-chat surfaces by child thread", () => {
+    const childThreadId = ThreadId.make("thread-side-chat");
+    useRightPanelStore.getState().openSideChat(refA, childThreadId, "BTW: explain this");
+
+    expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA)).toEqual({
+      isOpen: true,
+      activeSurfaceId: "side-chat:thread-side-chat",
+      surfaces: [
+        {
+          id: "side-chat:thread-side-chat",
+          kind: "side-chat",
+          threadId: childThreadId,
+          title: "BTW: explain this",
+        },
+      ],
+    });
+  });
+
+  it("keeps valid persisted side chats and drops malformed ones", () => {
+    expect(
+      migratePersistedRightPanelState({
+        byThreadKey: {
+          "env-1:thread-A": {
+            isOpen: true,
+            activeSurfaceId: "side-chat:thread-side-chat",
+            surfaces: [
+              {
+                id: "side-chat:thread-side-chat",
+                kind: "side-chat",
+                threadId: "thread-side-chat",
+                title: "BTW: explain this",
+              },
+              {
+                id: "side-chat:wrong-id",
+                kind: "side-chat",
+                threadId: "thread-malformed",
+                title: "Malformed",
+              },
+            ],
+          },
+        },
+      }),
+    ).toEqual({
+      byThreadKey: {
+        "env-1:thread-A": {
+          isOpen: true,
+          activeSurfaceId: "side-chat:thread-side-chat",
+          surfaces: [
+            {
+              id: "side-chat:thread-side-chat",
+              kind: "side-chat",
+              threadId: "thread-side-chat",
+              title: "BTW: explain this",
+            },
+          ],
+        },
+      },
+    });
+  });
+
   it("opening a different kind keeps both surfaces and activates the new one", () => {
     useRightPanelStore.getState().open(refA, "agents");
     useRightPanelStore.getState().open(refA, "preview");
