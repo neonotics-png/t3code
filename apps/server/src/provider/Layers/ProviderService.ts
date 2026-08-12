@@ -47,7 +47,11 @@ import {
   providerTurnMetricAttributes,
   withMetrics,
 } from "../../observability/Metrics.ts";
-import { type ProviderAdapterError, ProviderValidationError } from "../Errors.ts";
+import {
+  type ProviderAdapterError,
+  type ProviderServiceError,
+  ProviderValidationError,
+} from "../Errors.ts";
 import type { ProviderAdapterShape } from "../Services/ProviderAdapter.ts";
 import * as ProviderAdapterRegistry from "../Services/ProviderAdapterRegistry.ts";
 import * as ProviderService from "../Services/ProviderService.ts";
@@ -62,12 +66,18 @@ const isModelSelection = Schema.is(ModelSelection);
 const FORK_SOURCE_POLL_INTERVAL = "250 millis";
 const ACTIVE_WRITER_ERROR_FRAGMENT = "already has an active writer";
 
-function isCodexForkActiveWriterError(error: ProviderAdapterError): boolean {
-  if (error.provider !== "codex") return false;
+function isCodexActiveWriterError(error: ProviderServiceError): boolean {
+  if (
+    (error._tag !== "ProviderAdapterRequestError" &&
+      error._tag !== "ProviderAdapterProcessError") ||
+    error.provider !== "codex"
+  ) {
+    return false;
+  }
 
   if (error._tag === "ProviderAdapterRequestError") {
     return (
-      error.method === "thread/fork" &&
+      (error.method === "thread/fork" || error.method === "thread/resume") &&
       error.detail.toLowerCase().includes(ACTIVE_WRITER_ERROR_FRAGMENT)
     );
   }
@@ -729,17 +739,28 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
           // requested during the parent turn should wait for that writer,
           // then fork the exact context instead of synthesizing a lossy prompt
           // summary.
-          Effect.catchIf(isCodexForkActiveWriterError, () =>
+          Effect.catchIf(isCodexActiveWriterError, () =>
             Effect.sleep(FORK_SOURCE_POLL_INTERVAL).pipe(
               Effect.andThen(Effect.suspend(forkWhenWriterIsAvailable)),
             ),
           ),
         );
       const resumeCursor = yield* forkWhenWriterIsAvailable();
-      const session = yield* startSession(input.threadId, {
-        ...input,
-        resumeCursor,
-      });
+      const startForkWhenWriterIsAvailable = (): Effect.Effect<
+        ProviderSession,
+        ProviderServiceError
+      > =>
+        startSession(input.threadId, {
+          ...input,
+          resumeCursor,
+        }).pipe(
+          Effect.catchIf(isCodexActiveWriterError, () =>
+            Effect.sleep(FORK_SOURCE_POLL_INTERVAL).pipe(
+              Effect.andThen(Effect.suspend(startForkWhenWriterIsAvailable)),
+            ),
+          ),
+        );
+      const session = yield* startForkWhenWriterIsAvailable();
       yield* analytics.record("provider.session.forked", {
         provider: source.adapter.provider,
         runtimeMode: input.runtimeMode,

@@ -9,7 +9,7 @@ import * as NodeSqliteClient from "../NodeSqliteClient.ts";
 const layer = it.layer(Layer.mergeAll(NodeSqliteClient.layerMemory()));
 
 layer("043_ExplicitLegacySideChatMarkers", (it) => {
-  it.effect("persists legacy UI markers while restoring ordinary first-turn forks", () =>
+  it.effect("retains explicit markers while restoring ambiguous first-turn forks", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
 
@@ -34,7 +34,7 @@ layer("043_ExplicitLegacySideChatMarkers", (it) => {
           deleted_at
         ) VALUES
           (
-            'legacy-side-chat',
+            'explicit-side-chat',
             'project-1',
             'BTW: explain this',
             '{"instanceId":"codex","model":"gpt-5.4"}',
@@ -54,7 +54,7 @@ layer("043_ExplicitLegacySideChatMarkers", (it) => {
           (
             'ordinary-first-fork',
             'project-1',
-            'Ordinary fork',
+            'BTW: ordinary fork',
             '{"instanceId":"codex","model":"gpt-5.4"}',
             'full-access',
             'default',
@@ -83,25 +83,25 @@ layer("043_ExplicitLegacySideChatMarkers", (it) => {
           metadata_json
         ) VALUES
           (
-            'event-legacy-created',
+            'event-explicit-created',
             'thread',
-            'legacy-side-chat',
+            'explicit-side-chat',
             1,
             'thread.created',
             '2026-08-11T00:00:00.000Z',
             'user',
-            '{"threadId":"legacy-side-chat","projectId":"project-1","title":"BTW: explain this"}',
+            '{"threadId":"explicit-side-chat","projectId":"project-1","title":"BTW: explain this","sideChatParentThreadId":"parent-thread"}',
             '{}'
           ),
           (
-            'event-legacy-turn',
+            'event-explicit-turn',
             'thread',
-            'legacy-side-chat',
+            'explicit-side-chat',
             2,
             'thread.turn-start-requested',
             '2026-08-11T00:00:01.000Z',
             'user',
-            '{"threadId":"legacy-side-chat","forkFromThreadId":"parent-thread"}',
+            '{"threadId":"explicit-side-chat","forkFromThreadId":"parent-thread"}',
             '{}'
           ),
           (
@@ -112,7 +112,7 @@ layer("043_ExplicitLegacySideChatMarkers", (it) => {
             'thread.created',
             '2026-08-11T00:00:00.000Z',
             'user',
-            '{"threadId":"ordinary-first-fork","projectId":"project-1","title":"Ordinary fork"}',
+            '{"threadId":"ordinary-first-fork","projectId":"project-1","title":"BTW: ordinary fork"}',
             '{}'
           ),
           (
@@ -142,7 +142,7 @@ layer("043_ExplicitLegacySideChatMarkers", (it) => {
         ORDER BY thread_id
       `;
       assert.deepStrictEqual(rows, [
-        { threadId: "legacy-side-chat", sideChatParentThreadId: "parent-thread" },
+        { threadId: "explicit-side-chat", sideChatParentThreadId: "parent-thread" },
         { threadId: "ordinary-first-fork", sideChatParentThreadId: null },
       ]);
 
@@ -158,7 +158,7 @@ layer("043_ExplicitLegacySideChatMarkers", (it) => {
         ORDER BY stream_id
       `;
       assert.deepStrictEqual(createdEvents, [
-        { threadId: "legacy-side-chat", sideChatParentThreadId: "parent-thread" },
+        { threadId: "explicit-side-chat", sideChatParentThreadId: "parent-thread" },
         { threadId: "ordinary-first-fork", sideChatParentThreadId: null },
       ]);
     }),

@@ -46,6 +46,16 @@ codesign --verify --deep --strict "$staged_app"
 
 sleep "$delay_seconds"
 
+lock_dir="${target_app}.update-lock"
+if ! mkdir "$lock_dir" 2>/dev/null; then
+  print -u2 "another update is already installing $target_app"
+  exit 75
+fi
+release_lock() {
+  rmdir "$lock_dir" 2>/dev/null || true
+}
+trap release_lock EXIT
+
 resolve_target_pid() {
   local target_asn
   local pid_info

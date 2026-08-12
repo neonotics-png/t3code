@@ -1583,7 +1583,6 @@ const make = Effect.gen(function* () {
           if (
             threadShell.deletedAt !== null ||
             threadShell.sideChatParentThreadId == null ||
-            threadShell.session?.status !== "starting" ||
             pendingForkFromThreadId == null
           ) {
             continue;

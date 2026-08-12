@@ -967,6 +967,56 @@ routing.layer("ProviderServiceLive routing", (it) => {
     }),
   );
 
+  it.effect("retries the strict fork resume when Codex retains the child writer", () =>
+    Effect.gen(function* () {
+      const provider = yield* ProviderService.ProviderService;
+      const sourceThreadId = asThreadId("thread-fork-resume-race-source");
+      const targetThreadId = asThreadId("thread-fork-resume-race-target");
+
+      yield* provider.startSession(sourceThreadId, {
+        provider: CODEX_DRIVER,
+        providerInstanceId: codexInstanceId,
+        threadId: sourceThreadId,
+        cwd: "/tmp/project",
+        runtimeMode: "full-access",
+      });
+      routing.codex.startSession.mockClear();
+      routing.codex.startSession.mockImplementationOnce((input) =>
+        Effect.fail(
+          new ProviderAdapterProcessError({
+            provider: "codex",
+            threadId: input.threadId,
+            detail: `thread ${String(input.threadId)} already has an active writer`,
+          }),
+        ),
+      );
+
+      const forkFiber = yield* Effect.forkChild(
+        provider.forkSession(sourceThreadId, {
+          provider: CODEX_DRIVER,
+          providerInstanceId: codexInstanceId,
+          threadId: targetThreadId,
+          cwd: "/tmp/project",
+          runtimeMode: "full-access",
+        }),
+      );
+      yield* Effect.yieldNow;
+      assert.equal(routing.codex.startSession.mock.calls.length, 1);
+
+      yield* advanceTestClock(1_000);
+      const target = yield* Fiber.join(forkFiber);
+
+      assert.equal(target.threadId, targetThreadId);
+      assert.equal(routing.codex.startSession.mock.calls.length, 2);
+      assert.deepEqual(routing.codex.startSession.mock.calls[1]?.[0]?.resumeCursor, {
+        threadId: `provider-fork-${String(sourceThreadId)}`,
+        resumePolicy: "strict",
+      });
+      yield* provider.stopSession({ threadId: targetThreadId });
+      yield* provider.stopSession({ threadId: sourceThreadId });
+    }),
+  );
+
   it.effect("forks a running parent when its native context is available", () =>
     Effect.gen(function* () {
       const provider = yield* ProviderService.ProviderService;

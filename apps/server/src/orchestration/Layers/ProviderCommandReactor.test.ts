@@ -151,6 +151,7 @@ describe("ProviderCommandReactor", () => {
     readonly titleRegenerationCompletionDispatchFailures?: number;
     readonly titleRegenerationBeforeStart?: "one" | "two";
     readonly pendingForkBeforeStart?: boolean;
+    readonly pendingForkStatus?: "starting" | "error";
     readonly startSessionEffect?: (
       session: ProviderSession,
     ) => Effect.Effect<ProviderSession, ProviderAdapterRequestError>;
@@ -528,7 +529,7 @@ describe("ProviderCommandReactor", () => {
         }),
       );
     }
-    if (input?.pendingForkBeforeStart === true) {
+    if (input?.pendingForkBeforeStart === true || input?.pendingForkStatus !== undefined) {
       const sideChatThreadId = ThreadId.make("thread-side-chat-recovery");
       await Effect.runPromise(
         engine.dispatch({
@@ -570,7 +571,7 @@ describe("ProviderCommandReactor", () => {
           threadId: sideChatThreadId,
           session: {
             threadId: sideChatThreadId,
-            status: "starting",
+            status: input?.pendingForkStatus ?? "starting",
             providerName: "codex",
             providerInstanceId: modelSelection.instanceId,
             pendingForkFromThreadId: ThreadId.make("thread-1"),
@@ -977,6 +978,18 @@ describe("ProviderCommandReactor", () => {
 
   it("recovers a persisted pending side-chat fork on startup", async () => {
     const harness = await createHarness({ pendingForkBeforeStart: true });
+
+    await waitFor(() => harness.forkSession.mock.calls.length === 1);
+    await waitFor(() => harness.sendTurn.mock.calls.length === 1);
+    expect(harness.forkSession.mock.calls[0]?.[0]).toBe(ThreadId.make("thread-1"));
+    expect(harness.sendTurn.mock.calls[0]?.[0]).toMatchObject({
+      threadId: ThreadId.make("thread-side-chat-recovery"),
+      input: "recover me",
+    });
+  });
+
+  it("recovers a failed persisted side-chat fork on startup", async () => {
+    const harness = await createHarness({ pendingForkStatus: "error" });
 
     await waitFor(() => harness.forkSession.mock.calls.length === 1);
     await waitFor(() => harness.sendTurn.mock.calls.length === 1);
