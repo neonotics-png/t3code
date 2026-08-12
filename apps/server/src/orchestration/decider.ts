@@ -360,6 +360,23 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
         command,
         threadId: command.threadId,
       });
+      if (command.sideChatParentThreadId != null) {
+        const parentThread = yield* requireThread({
+          readModel,
+          command,
+          threadId: command.sideChatParentThreadId,
+        });
+        if (
+          parentThread.projectId !== command.projectId ||
+          parentThread.sideChatParentThreadId != null ||
+          parentThread.deletedAt !== null
+        ) {
+          return yield* new OrchestrationCommandInvariantError({
+            commandType: command.type,
+            detail: `Thread '${command.sideChatParentThreadId}' is not an active parent thread in project '${command.projectId}'.`,
+          });
+        }
+      }
       return {
         ...(yield* withEventBase({
           aggregateKind: "thread",
@@ -387,11 +404,33 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
     }
 
     case "thread.delete": {
-      yield* requireThread({
+      const thread = yield* requireThread({
         readModel,
         command,
         threadId: command.threadId,
       });
+      if (thread.deletedAt !== null) {
+        return [];
+      }
+      const attachedSideChats = readModel.threads.filter(
+        (candidate) =>
+          candidate.sideChatParentThreadId === thread.id && candidate.deletedAt === null,
+      );
+      if (attachedSideChats.length > 0) {
+        return yield* decideCommandSequence({
+          readModel,
+          commands: [
+            ...attachedSideChats.map(
+              (sideChat): Extract<OrchestrationCommand, { type: "thread.delete" }> => ({
+                type: "thread.delete",
+                commandId: command.commandId,
+                threadId: sideChat.id,
+              }),
+            ),
+            command,
+          ],
+        });
+      }
       const occurredAt = yield* nowIso;
       return {
         ...(yield* withEventBase({
@@ -937,6 +976,16 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
         return yield* new OrchestrationCommandInvariantError({
           commandType: command.type,
           detail: `Fork source thread '${forkSourceThread.id}' belongs to a different project.`,
+        });
+      }
+      if (
+        targetThread.sideChatParentThreadId != null &&
+        targetThread.messages.length === 0 &&
+        command.forkFromThreadId !== targetThread.sideChatParentThreadId
+      ) {
+        return yield* new OrchestrationCommandInvariantError({
+          commandType: command.type,
+          detail: `Side chat '${targetThread.id}' must initially fork from its parent thread '${targetThread.sideChatParentThreadId}'.`,
         });
       }
       const sourceProposedPlan = command.sourceProposedPlan;

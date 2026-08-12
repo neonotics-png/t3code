@@ -90,16 +90,18 @@ if [[ -n "$replacement_pid" && "$replacement_pid" != "$target_pid" ]]; then
   exit 75
 fi
 
-trash_root="/Users/$(id -un)/.Trash"
+trash_root="${T3_INSTALLER_TRASH_ROOT:-/Users/$(id -un)/.Trash}"
 mkdir -p "$trash_root"
 backup_app=""
-if [[ -e "$target_app" ]]; then
-  backup_app="$trash_root/${target_app:t:r}.backup-$(date +%Y%m%d-%H%M%S)-$$.app"
-  mv "$target_app" "$backup_app"
-fi
+rollback_started=false
 
 rollback() {
-  local failure_status="$?"
+  local failure_status="${1:-$?}"
+  if [[ "$rollback_started" == true ]]; then
+    exit "$failure_status"
+  fi
+  rollback_started=true
+  trap - ERR INT TERM HUP
   if [[ -e "$target_app" ]]; then
     local failed_app="$trash_root/${target_app:t:r}.failed-$(date +%Y%m%d-%H%M%S)-$$.app"
     mv "$target_app" "$failed_app" || true
@@ -111,7 +113,15 @@ rollback() {
   print -u2 "installation failed; the previous app was restored"
   exit "$failure_status"
 }
-trap rollback ERR
+trap 'rollback $?' ERR
+trap 'rollback 130' INT
+trap 'rollback 143' TERM
+trap 'rollback 129' HUP
+
+if [[ -e "$target_app" ]]; then
+  backup_app="$trash_root/${target_app:t:r}.backup-$(date +%Y%m%d-%H%M%S)-$$.app"
+  mv "$target_app" "$backup_app"
+fi
 
 mkdir -p "${target_app:h}"
 ditto "$staged_app" "$target_app"
@@ -124,7 +134,7 @@ if [[ "$installed_bundle_id" != "$expected_bundle_id" || "$installed_version" !=
   false
 fi
 
-trap - ERR
+trap - ERR INT TERM HUP
 if open "$target_app"; then
   print "installed $target_app ($installed_version) and opened it once"
 else

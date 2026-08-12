@@ -2,6 +2,7 @@ import {
   CommandId,
   DEFAULT_PROVIDER_INTERACTION_MODE,
   EventId,
+  MessageId,
   ProjectId,
   ThreadId,
   type OrchestrationCommand,
@@ -212,6 +213,115 @@ it.layer(NodeServices.layer)("decider deletion flows", (it) => {
       }
 
       expect(normalizeDeleteEvent(forcedResult)).toEqual(normalizeDeleteEvent(sequentialEvents));
+    }),
+  );
+
+  it.effect("validates side chat parents and their initial fork source", () =>
+    Effect.gen(function* () {
+      const baseReadModel = yield* seedReadModel;
+      const parent = baseReadModel.threads[0]!;
+      const sibling = baseReadModel.threads[1]!;
+      const createSideChat = (
+        parentThreadId: ThreadId,
+      ): Extract<OrchestrationCommand, { type: "thread.create" }> => ({
+        type: "thread.create",
+        commandId: asCommandId(`cmd-create-${parentThreadId}`),
+        threadId: asThreadId(`side-${parentThreadId}`),
+        projectId: parent.projectId,
+        sideChatParentThreadId: parentThreadId,
+        title: "Side chat",
+        modelSelection: parent.modelSelection,
+        interactionMode: parent.interactionMode,
+        runtimeMode: parent.runtimeMode,
+        branch: null,
+        worktreePath: null,
+        createdAt: parent.createdAt,
+      });
+
+      const missingParentError = yield* Effect.flip(
+        decideOrchestrationCommand({
+          command: createSideChat(asThreadId("missing-parent")),
+          readModel: baseReadModel,
+        }),
+      );
+      expect(missingParentError.message).toContain("does not exist");
+
+      const invalidParents = [
+        { ...sibling, projectId: asProjectId("other-project") },
+        { ...sibling, sideChatParentThreadId: parent.id },
+        { ...sibling, deletedAt: parent.createdAt },
+      ];
+      for (const invalidParent of invalidParents) {
+        const error = yield* Effect.flip(
+          decideOrchestrationCommand({
+            command: createSideChat(invalidParent.id),
+            readModel: {
+              ...baseReadModel,
+              threads: [parent, invalidParent],
+            },
+          }),
+        );
+        expect(error.message).toContain("is not an active parent thread");
+      }
+
+      const sideChat = { ...sibling, sideChatParentThreadId: parent.id };
+      const sideChatReadModel = { ...baseReadModel, threads: [parent, sideChat] };
+      const turnCommand: Extract<OrchestrationCommand, { type: "thread.turn.start" }> = {
+        type: "thread.turn.start",
+        commandId: asCommandId("cmd-side-turn"),
+        threadId: sideChat.id,
+        message: {
+          messageId: MessageId.make("message-side-turn"),
+          role: "user",
+          text: "Side question",
+          attachments: [],
+        },
+        interactionMode: sideChat.interactionMode,
+        runtimeMode: sideChat.runtimeMode,
+        createdAt: sideChat.createdAt,
+      };
+      const wrongForkError = yield* Effect.flip(
+        decideOrchestrationCommand({ command: turnCommand, readModel: sideChatReadModel }),
+      );
+      expect(wrongForkError.message).toContain("must initially fork from its parent");
+
+      const firstTurn = yield* decideOrchestrationCommand({
+        command: { ...turnCommand, forkFromThreadId: parent.id },
+        readModel: sideChatReadModel,
+      });
+      expect(Array.isArray(firstTurn) ? firstTurn.map((event) => event.type) : []).toContain(
+        "thread.turn-start-requested",
+      );
+    }),
+  );
+
+  it.effect("cascades parent deletion to side chats idempotently", () =>
+    Effect.gen(function* () {
+      const baseReadModel = yield* seedReadModel;
+      const parent = baseReadModel.threads[0]!;
+      const sideChat = { ...baseReadModel.threads[1]!, sideChatParentThreadId: parent.id };
+      const readModel = { ...baseReadModel, threads: [parent, sideChat] };
+      const command: Extract<OrchestrationCommand, { type: "thread.delete" }> = {
+        type: "thread.delete",
+        commandId: asCommandId("cmd-delete-parent"),
+        threadId: parent.id,
+      };
+
+      const result = yield* decideOrchestrationCommand({ command, readModel });
+      const events = Array.isArray(result) ? result : [result];
+      expect(events.map((event) => [event.type, event.aggregateId])).toEqual([
+        ["thread.deleted", sideChat.id],
+        ["thread.deleted", parent.id],
+      ]);
+
+      const repeated = yield* decideOrchestrationCommand({
+        command,
+        readModel: {
+          ...readModel,
+          threads: [{ ...parent, deletedAt: parent.createdAt }, sideChat],
+        },
+      });
+      expect(repeated).toEqual([]);
     }),
   );
 });
