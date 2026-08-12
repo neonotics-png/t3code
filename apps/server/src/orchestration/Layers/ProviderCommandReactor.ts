@@ -25,10 +25,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import {
-  makeDrainableWorker,
-  type DrainableWorker,
-} from "@t3tools/shared/DrainableWorker";
+import { makeDrainableWorker, type DrainableWorker } from "@t3tools/shared/DrainableWorker";
 
 import { resolveThreadWorkspaceCwd } from "../../checkpointing/Utils.ts";
 import { increment, orchestrationEventsProcessedTotal } from "../../observability/Metrics.ts";
@@ -682,9 +679,7 @@ const make = Effect.gen(function* () {
         });
       });
 
-    const bindSessionIfThreadActive = Effect.fnUntraced(function* (
-      session: ProviderSession,
-    ) {
+    const bindSessionIfThreadActive = Effect.fnUntraced(function* (session: ProviderSession) {
       yield* threadLifecycleGuard.withPermits(1)(
         Effect.gen(function* () {
           const [deletedRecently, activeThread] = yield* Effect.all([
@@ -694,10 +689,9 @@ const make = Effect.gen(function* () {
           if (Option.isNone(deletedRecently) && activeThread?.deletedAt === null) {
             yield* bindSessionToThread(session).pipe(
               Effect.catchCause((cause) =>
-                providerService.stopSession({ threadId }).pipe(
-                  Effect.ignoreCause({ log: true }),
-                  Effect.andThen(Effect.failCause(cause)),
-                ),
+                providerService
+                  .stopSession({ threadId })
+                  .pipe(Effect.ignoreCause({ log: true }), Effect.andThen(Effect.failCause(cause))),
               ),
             );
             return;
@@ -1284,7 +1278,9 @@ const make = Effect.gen(function* () {
             .pipe(Effect.ignoreCause({ log: true }));
           return Option.none();
         }
-        return Option.some(yield* providerService.sendTurn(sendTurnRequest.value).pipe(Effect.forkChild));
+        return Option.some(
+          yield* providerService.sendTurn(sendTurnRequest.value).pipe(Effect.forkChild),
+        );
       }),
     );
     if (Option.isSome(sendTurnFiber)) {
@@ -1458,10 +1454,7 @@ const make = Effect.gen(function* () {
   ) {
     yield* turnStartWorkersGuard.withPermits(1)(
       Effect.gen(function* () {
-        const deleted = yield* Cache.getOption(
-          deletedThreadKeys,
-          event.payload.threadId,
-        );
+        const deleted = yield* Cache.getOption(deletedThreadKeys, event.payload.threadId);
         if (Option.isSome(deleted)) {
           return;
         }
@@ -1670,13 +1663,9 @@ const make = Effect.gen(function* () {
     start,
     drain: Effect.gen(function* () {
       yield* worker.drain;
-      yield* Effect.forEach(
-        turnStartWorkers.values(),
-        (turnStartWorker) => turnStartWorker.drain,
-        {
-          concurrency: "unbounded",
-        },
-      );
+      yield* Effect.forEach(turnStartWorkers.values(), (turnStartWorker) => turnStartWorker.drain, {
+        concurrency: "unbounded",
+      });
       yield* threadTitleRegenerationWorker.drain;
     }),
     turnStartWorkerCount: Effect.sync(() => turnStartWorkers.size),

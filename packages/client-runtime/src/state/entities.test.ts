@@ -221,9 +221,7 @@ describe("environment entity projections", () => {
     const refs = harness.registry.get(
       harness.threadShells.environmentThreadRefsAtom(ENVIRONMENT_ID),
     );
-    const navigableShells = harness.registry.get(
-      harness.threadShells.navigableThreadShellsAtom,
-    );
+    const navigableShells = harness.registry.get(harness.threadShells.navigableThreadShellsAtom);
     const sideChat = harness.registry.get(
       harness.threadShells.threadShellAtom({
         environmentId: ENVIRONMENT_ID,

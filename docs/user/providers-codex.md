@@ -27,7 +27,8 @@ thread.
 Side conversations require a Codex thread that already has a conversation to fork. The initial
 `/btw` or `/side` message and follow-ups in the side panel are text-only. If the parent is currently
 writing a response, the sidechat waits for that turn to finish before forking the exact Codex
-context.
+context. If Codex is waiting for your input, you can enter the sidechat command in the response
+editor; the pending request stays open, and T3 Code clears the command only after the sidechat opens.
 
 ## I Only Use One Codex Account
 

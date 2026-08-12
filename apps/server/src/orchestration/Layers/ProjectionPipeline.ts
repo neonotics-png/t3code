@@ -639,10 +639,7 @@ const makeOrchestrationProjectionPipeline = Effect.fn("makeOrchestrationProjecti
           const existingRow = yield* projectionThreadRepository.getById({
             threadId: event.payload.threadId,
           });
-          if (
-            Option.isNone(existingRow) ||
-            existingRow.value.sideChatParentThreadId !== null
-          ) {
+          if (Option.isNone(existingRow) || existingRow.value.sideChatParentThreadId !== null) {
             return;
           }
           const messages = yield* projectionThreadMessageRepository.listByThreadId({
