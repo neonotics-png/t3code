@@ -417,7 +417,10 @@ describe("forkCodexThread", () => {
         sourceThreadId: "parent-native-thread",
       });
 
-      NodeAssert.deepEqual(cursor, { threadId: "forked-native-thread" });
+      NodeAssert.deepEqual(cursor, {
+        threadId: "forked-native-thread",
+        resumePolicy: "strict",
+      });
       NodeAssert.deepEqual(calls, [
         { method: "thread/fork", payload: { threadId: "parent-native-thread" } },
         { method: "thread/unsubscribe", payload: { threadId: "forked-native-thread" } },
@@ -500,6 +503,44 @@ describe("openCodexThread", () => {
 
       NodeAssert.ok(isCodexAppServerRequestError(error));
       NodeAssert.equal(error.errorMessage, "timed out waiting for server");
+    }),
+  );
+
+  it.effect("never falls back to a fresh thread for a strict fork cursor", () =>
+    Effect.gen(function* () {
+      const calls: Array<"thread/start" | "thread/resume"> = [];
+      const client = {
+        request: <M extends "thread/start" | "thread/resume">(
+          method: M,
+          _payload: CodexRpc.ClientRequestParamsByMethod[M],
+        ) => {
+          calls.push(method);
+          return Effect.fail(
+            new CodexErrors.CodexAppServerRequestError({
+              code: -32603,
+              errorMessage: "thread not found",
+            }),
+          ) as Effect.Effect<
+            CodexRpc.ClientRequestResponsesByMethod[M],
+            CodexErrors.CodexAppServerError
+          >;
+        },
+      };
+
+      const error = yield* openCodexThread({
+        client,
+        threadId: ThreadId.make("side-chat-1"),
+        runtimeMode: "full-access",
+        cwd: "/tmp/project",
+        requestedModel: "gpt-5.3-codex",
+        serviceTier: undefined,
+        resumeThreadId: "forked-native-thread",
+        resumePolicy: "strict",
+      }).pipe(Effect.flip);
+
+      NodeAssert.ok(isCodexAppServerRequestError(error));
+      NodeAssert.equal(error.errorMessage, "thread not found");
+      NodeAssert.deepStrictEqual(calls, ["thread/resume"]);
     }),
   );
 });

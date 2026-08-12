@@ -240,7 +240,7 @@ it.layer(BaseTestLayer)("OrchestrationProjectionPipeline", (it) => {
     }),
   );
 
-  it.effect("restores a legacy side-chat parent when rebuilding projections", () =>
+  it.effect("restores an explicitly marked side-chat parent when rebuilding projections", () =>
     Effect.gen(function* () {
       const projectionPipeline = yield* OrchestrationProjectionPipeline;
       const eventStore = yield* OrchestrationEventStore;
@@ -284,6 +284,7 @@ it.layer(BaseTestLayer)("OrchestrationProjectionPipeline", (it) => {
           payload: {
             threadId,
             projectId,
+            ...(index === 1 ? { sideChatParentThreadId: parentThreadId } : {}),
             title: index === 0 ? "Parent" : "BTW: legacy",
             modelSelection: {
               instanceId: ProviderInstanceId.make("codex"),

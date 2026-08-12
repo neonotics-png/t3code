@@ -117,8 +117,16 @@ function makeFakeCodexAdapter(provider: ProviderDriverKind = CODEX_DRIVER) {
   );
 
   const forkThread = vi.fn(
-    (threadId: ThreadId): Effect.Effect<{ threadId: string }, ProviderAdapterError> =>
-      Effect.succeed({ threadId: `provider-fork-${String(threadId)}` }),
+    (
+      threadId: ThreadId,
+    ): Effect.Effect<
+      { readonly threadId: string; readonly resumePolicy: "strict" },
+      ProviderAdapterError
+    > =>
+      Effect.succeed({
+        threadId: `provider-fork-${String(threadId)}`,
+        resumePolicy: "strict" as const,
+      }),
   );
 
   const sendTurn = vi.fn(
@@ -889,11 +897,13 @@ routing.layer("ProviderServiceLive routing", (it) => {
       assert.equal(target.threadId, targetThreadId);
       assert.deepEqual(target.resumeCursor, {
         threadId: `provider-fork-${String(sourceThreadId)}`,
+        resumePolicy: "strict",
       });
       assert.deepEqual(routing.codex.forkThread.mock.calls, [[sourceThreadId]]);
       assert.equal(routing.codex.startSession.mock.calls.length, 1);
       assert.deepEqual(routing.codex.startSession.mock.calls[0]?.[0]?.resumeCursor, {
         threadId: `provider-fork-${String(sourceThreadId)}`,
+        resumePolicy: "strict",
       });
 
       const sessions = yield* provider.listSessions();

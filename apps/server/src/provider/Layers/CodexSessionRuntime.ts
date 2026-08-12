@@ -66,6 +66,10 @@ export function hasConfiguredMcpServer(appServerArgs: ReadonlyArray<string> | un
 
 export const CodexResumeCursorSchema = Schema.Struct({
   threadId: Schema.String,
+  // Fork-derived sessions must never silently degrade into a fresh thread:
+  // doing so would make a sidechat look connected while discarding the
+  // parent's effective (including compacted) native context.
+  resumePolicy: Schema.optional(Schema.Literal("strict")),
 });
 const CodexUserInputAnswerObject = Schema.Struct({
   answers: Schema.Array(Schema.String),
@@ -463,6 +467,7 @@ export const openCodexThread = (input: {
   readonly requestedModel: string | undefined;
   readonly serviceTier: CodexServiceTier | undefined;
   readonly resumeThreadId: string | undefined;
+  readonly resumePolicy?: "strict" | undefined;
 }): Effect.Effect<CodexThreadOpenResponse, CodexErrors.CodexAppServerError> => {
   const resumeThreadId = input.resumeThreadId;
   const startParams = buildThreadStartParams({
@@ -476,22 +481,25 @@ export const openCodexThread = (input: {
     return input.client.request("thread/start", startParams);
   }
 
-  return input.client
-    .request("thread/resume", {
-      threadId: resumeThreadId,
-      ...startParams,
-    })
-    .pipe(
-      Effect.catchIf(isRecoverableThreadResumeError, (error) =>
-        Effect.logWarning("codex app-server thread resume fell back to fresh start", {
-          threadId: input.threadId,
-          requestedRuntimeMode: input.runtimeMode,
-          resumeThreadId,
-          recoverable: true,
-          cause: error,
-        }).pipe(Effect.andThen(input.client.request("thread/start", startParams))),
-      ),
-    );
+  const resume = input.client.request("thread/resume", {
+    threadId: resumeThreadId,
+    ...startParams,
+  });
+  if (input.resumePolicy === "strict") {
+    return resume;
+  }
+
+  return resume.pipe(
+    Effect.catchIf(isRecoverableThreadResumeError, (error) =>
+      Effect.logWarning("codex app-server thread resume fell back to fresh start", {
+        threadId: input.threadId,
+        requestedRuntimeMode: input.runtimeMode,
+        resumeThreadId,
+        recoverable: true,
+        cause: error,
+      }).pipe(Effect.andThen(input.client.request("thread/start", startParams))),
+    ),
+  );
 };
 
 type CodexThreadForkMethod = "thread/fork" | "thread/unsubscribe";
@@ -516,7 +524,7 @@ export const forkCodexThread = (input: {
     yield* input.client.request("thread/unsubscribe", {
       threadId: response.thread.id,
     });
-    return { threadId: response.thread.id };
+    return { threadId: response.thread.id, resumePolicy: "strict" };
   });
 
 function readNotificationThreadId(notification: CodexServerNotification): string | undefined {
@@ -941,6 +949,11 @@ export const makeCodexSessionRuntime = (
       );
 
     const sessionCreatedAt = yield* nowIso;
+    const resumePolicy = options.resumeCursor?.resumePolicy;
+    const makeResumeCursor = (threadId: string): CodexResumeCursor => ({
+      threadId,
+      ...(resumePolicy === "strict" ? { resumePolicy } : {}),
+    });
     const initialSession = {
       provider: PROVIDER,
       ...(options.providerInstanceId ? { providerInstanceId: options.providerInstanceId } : {}),
@@ -1403,7 +1416,7 @@ export const makeCodexSessionRuntime = (
             return Effect.void;
           }
           return updateSession(sessionRef, {
-            resumeCursor: { threadId: payload.thread.id },
+            resumeCursor: makeResumeCursor(payload.thread.id),
           });
         }),
       ),
@@ -1722,6 +1735,7 @@ export const makeCodexSessionRuntime = (
         requestedModel,
         serviceTier: options.serviceTier,
         resumeThreadId: readResumeCursorThreadId(options.resumeCursor),
+        resumePolicy,
       });
 
       const providerThreadId = opened.thread.id;
@@ -1730,7 +1744,7 @@ export const makeCodexSessionRuntime = (
         status: "ready",
         cwd: opened.cwd,
         model: opened.model,
-        resumeCursor: { threadId: providerThreadId },
+        resumeCursor: makeResumeCursor(providerThreadId),
         updatedAt: yield* nowIso,
       } satisfies ProviderSession;
       yield* Ref.set(sessionRef, session);
@@ -1821,7 +1835,7 @@ export const makeCodexSessionRuntime = (
             threadId: options.threadId,
             turnId,
             ...(resumedProviderThreadId
-              ? { resumeCursor: { threadId: resumedProviderThreadId } }
+              ? { resumeCursor: makeResumeCursor(resumedProviderThreadId) }
               : {}),
           } satisfies ProviderTurnStartResult;
         }),

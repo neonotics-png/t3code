@@ -84,7 +84,10 @@ class FakeCodexRuntime implements CodexSessionRuntimeShape {
   );
 
   public readonly forkThreadImpl = vi.fn(() =>
-    Promise.resolve({ threadId: "provider-thread-fork-1" }),
+    Promise.resolve({
+      threadId: "provider-thread-fork-1",
+      resumePolicy: "strict" as const,
+    }),
   );
 
   public readonly interruptTurnImpl = vi.fn(
@@ -382,7 +385,10 @@ sessionErrorLayer("CodexAdapterLive session errors", (it) => {
 
       const resumeCursor = yield* adapter.forkThread(threadId);
 
-      NodeAssert.deepStrictEqual(resumeCursor, { threadId: "provider-thread-fork-1" });
+      NodeAssert.deepStrictEqual(resumeCursor, {
+        threadId: "provider-thread-fork-1",
+        resumePolicy: "strict",
+      });
       NodeAssert.equal(runtime.forkThreadImpl.mock.calls.length, 1);
     }),
   );
