@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildSideChatTitle, parseSideChatPrompt } from "./sideChat.logic";
+import {
+  buildSideChatTitle,
+  parseSideChatPrompt,
+  resolveSideChatComposerPrompt,
+} from "./sideChat.logic";
 
 describe("parseSideChatPrompt", () => {
   it.each([
@@ -21,6 +25,26 @@ describe("parseSideChatPrompt", () => {
       expect(parseSideChatPrompt(input)).toBeNull();
     },
   );
+});
+
+describe("resolveSideChatComposerPrompt", () => {
+  it("uses the visible pending-answer text instead of a stale fallback", () => {
+    expect(
+      resolveSideChatComposerPrompt({
+        visiblePrompt: "/side explain this choice",
+        fallbackPrompt: "approve",
+      }),
+    ).toEqual({ prompt: "/side explain this choice", sideChatPrompt: "explain this choice" });
+  });
+
+  it("falls back when the editor is unavailable", () => {
+    expect(
+      resolveSideChatComposerPrompt({
+        visiblePrompt: null,
+        fallbackPrompt: "/btw what changed?",
+      }),
+    ).toEqual({ prompt: "/btw what changed?", sideChatPrompt: "what changed?" });
+  });
 });
 
 describe("buildSideChatTitle", () => {

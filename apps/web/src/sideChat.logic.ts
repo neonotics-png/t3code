@@ -10,6 +10,14 @@ export function parseSideChatPrompt(value: string): string | null {
   return match ? (match[1] ?? "").trim() : null;
 }
 
+export function resolveSideChatComposerPrompt(input: {
+  visiblePrompt: string | null | undefined;
+  fallbackPrompt: string;
+}): { prompt: string; sideChatPrompt: string | null } {
+  const prompt = input.visiblePrompt ?? input.fallbackPrompt;
+  return { prompt, sideChatPrompt: parseSideChatPrompt(prompt) };
+}
+
 export function buildSideChatTitle(prompt: string): string {
   return `BTW: ${prompt}`;
 }

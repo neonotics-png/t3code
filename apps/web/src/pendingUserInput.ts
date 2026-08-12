@@ -77,6 +77,12 @@ export function setPendingUserInputCustomAnswer(
   };
 }
 
+export function clearPendingUserInputCustomAnswer(
+  draft: PendingUserInputDraftAnswer | undefined,
+): PendingUserInputDraftAnswer {
+  return setPendingUserInputCustomAnswer(draft, "");
+}
+
 export function togglePendingUserInputOptionSelection(
   question: UserInputQuestion,
   draft: PendingUserInputDraftAnswer | undefined,

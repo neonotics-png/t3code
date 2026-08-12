@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildPendingUserInputAnswers,
+  clearPendingUserInputCustomAnswer,
   countAnsweredPendingUserInputQuestions,
   derivePendingUserInputProgress,
   findFirstUnansweredPendingUserInputQuestionIndex,
@@ -77,6 +78,13 @@ describe("resolvePendingUserInputAnswer", () => {
     ).toEqual({
       customAnswer: "doesn't matter",
     });
+  });
+
+  it("consumes custom text without resolving the pending question", () => {
+    expect(clearPendingUserInputCustomAnswer({ customAnswer: "/side explain this" })).toEqual({
+      customAnswer: "",
+    });
+    expect(resolvePendingUserInputAnswer(singleSelectQuestion, { customAnswer: "" })).toBeNull();
   });
 });
 

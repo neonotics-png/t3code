@@ -95,6 +95,7 @@ import { type LegendListRef } from "@legendapp/list/react";
 import { getAnchoredTurnMetrics, type TimelineScrollMode } from "./chat/timelineScrollAnchoring";
 import {
   buildPendingUserInputAnswers,
+  clearPendingUserInputCustomAnswer,
   derivePendingUserInputProgress,
   setPendingUserInputCustomAnswer,
   togglePendingUserInputOptionSelection,
@@ -347,7 +348,7 @@ import {
   serverUpdateGuidance,
 } from "../versionSkew";
 import { useAssetUrls } from "../assets/assetUrls";
-import { buildSideChatTitle, parseSideChatPrompt } from "../sideChat.logic";
+import { buildSideChatTitle, resolveSideChatComposerPrompt } from "../sideChat.logic";
 
 const IMAGE_ONLY_BOOTSTRAP_PROMPT =
   "[User attached one or more images without additional text. Respond using the conversation context and the attached image(s).]";
@@ -4885,8 +4886,31 @@ function ChatViewContent(props: ChatViewProps) {
     },
   ) => {
     e?.preventDefault();
-    const sideChatPrompt = directAnnotation ? null : parseSideChatPrompt(promptRef.current);
+    const composerSnapshot = directAnnotation ? null : composerRef.current?.readSnapshot();
+    const composerPrompt = resolveSideChatComposerPrompt({
+      visiblePrompt: composerSnapshot?.value,
+      fallbackPrompt: promptRef.current,
+    });
+    const promptForSend = composerPrompt.prompt;
+    const sideChatPrompt = directAnnotation ? null : composerPrompt.sideChatPrompt;
     const sideChatRequested = sideChatPrompt !== null;
+    const consumeSideChatCommand = () => {
+      promptRef.current = "";
+      if (activePendingUserInput && activePendingProgress?.activeQuestion) {
+        const requestId = activePendingUserInput.requestId;
+        const questionId = activePendingProgress.activeQuestion.id;
+        setPendingUserInputAnswersByRequestId((existing) => ({
+          ...existing,
+          [requestId]: {
+            ...existing[requestId],
+            [questionId]: clearPendingUserInputCustomAnswer(existing[requestId]?.[questionId]),
+          },
+        }));
+      } else {
+        clearComposerDraftContent(composerDraftTarget);
+      }
+      composerRef.current?.resetCursorState({ cursor: 0, prompt: "" });
+    };
     const notifyDirectAnnotationAttached = () => {
       if (!directAnnotation) return;
       toastManager.add(
@@ -4962,7 +4986,6 @@ function ChatViewContent(props: ChatViewProps) {
             },
           ]
         : sendContextPreviewAnnotations;
-    const promptForSend = promptRef.current;
     const {
       trimmedPrompt: trimmed,
       sendableTerminalContexts: sendableComposerTerminalContexts,
@@ -4983,9 +5006,7 @@ function ChatViewContent(props: ChatViewProps) {
           .toSorted((left, right) => left.createdAt.localeCompare(right.createdAt))
           .at(-1);
         if (latestSideChat && activeThreadRef) {
-          promptRef.current = "";
-          clearComposerDraftContent(composerDraftTarget);
-          composerRef.current?.resetCursorState();
+          consumeSideChatCommand();
           useRightPanelStore
             .getState()
             .openSideChat(activeThreadRef, latestSideChat.id, latestSideChat.title);
@@ -5096,9 +5117,7 @@ function ChatViewContent(props: ChatViewProps) {
         return;
       }
 
-      promptRef.current = "";
-      clearComposerDraftContent(composerDraftTarget);
-      composerRef.current?.resetCursorState();
+      consumeSideChatCommand();
       useRightPanelStore.getState().openSideChat(activeThreadRef, sideThreadId, sideTitle);
       return;
     }
