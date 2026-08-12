@@ -17,7 +17,8 @@ export default defineConfig({
   run: {
     tasks: {
       build: {
-        command: "node scripts/build-preview-annotation-css.mjs && vp pack",
+        command:
+          "node scripts/build-preview-annotation-css.mjs && vp pack && node ../../scripts/write-desktop-build-variant-stamp.ts",
         dependsOn: ["t3#build"],
         cache: false,
       },

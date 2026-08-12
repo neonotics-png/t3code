@@ -23,6 +23,7 @@ import {
 import { getDefaultBuildArch } from "./lib/build-target-arch.ts";
 import { loadRepoEnv } from "./lib/public-config.ts";
 import { resolveCatalogDependencies } from "./lib/resolve-catalog.ts";
+import { DESKTOP_BUILD_VARIANT_STAMP_FILE } from "./write-desktop-build-variant-stamp.ts";
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -41,7 +42,6 @@ import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process";
 const LINUX_ICON_SIZES = [16, 22, 24, 32, 48, 64, 128, 256, 512] as const;
 const STANDARD_DESKTOP_APP_ID = "com.t3tools.t3code";
 const SIDE_DESKTOP_APP_ID = "com.neonotics.t3codeside";
-const DESKTOP_BUILD_VARIANT_STAMP_FILE = "desktop-build-variant.json";
 const APPLE_TEAM_ID_PATTERN = /^[A-Z0-9]{10}$/u;
 
 const BuildPlatform = Schema.Literals(["mac", "linux", "win"]);
@@ -410,10 +410,6 @@ export class DesktopBuildVariantStampError extends Schema.TaggedErrorClass<Deskt
   override get message(): string {
     return `Desktop build variant stamp is ${this.reason} at ${this.stampPath}.`;
   }
-}
-
-export function encodeDesktopBuildVariantStamp(variant: DesktopBuildVariant): string {
-  return `${JSON.stringify({ variant })}\n`;
 }
 
 export const validateDesktopBuildVariantStamp = Effect.fn("validateDesktopBuildVariantStamp")(
@@ -1942,12 +1938,6 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
     distDirs.desktopDist,
     DESKTOP_BUILD_VARIANT_STAMP_FILE,
   );
-  if (!options.skipBuild) {
-    yield* fs.writeFileString(
-      desktopBuildVariantStampPath,
-      encodeDesktopBuildVariantStamp(options.variant),
-    );
-  }
   if (!(yield* fs.exists(desktopBuildVariantStampPath))) {
     return yield* new DesktopBuildVariantStampError({
       reason: "missing",

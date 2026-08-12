@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Sink from "effect/Sink";
@@ -17,7 +18,6 @@ import {
   DESKTOP_FILE_EXCLUSIONS,
   DESKTOP_EXTRA_RESOURCES,
   DesktopBuildVariantStampError,
-  encodeDesktopBuildVariantStamp,
   InvalidMacPasskeyRpDomainError,
   InvalidMacPasskeyPublishableKeyError,
   InvalidMockUpdateServerPortError,
@@ -49,6 +49,11 @@ import {
   validateDesktopBuildVariantStamp,
   WINDOWS_ASAR_UNPACK,
 } from "./build-desktop-artifact.ts";
+import {
+  DESKTOP_BUILD_VARIANT_STAMP_FILE,
+  encodeDesktopBuildVariantStamp,
+  writeDesktopBuildVariantStamp,
+} from "./write-desktop-build-variant-stamp.ts";
 import { BRAND_ASSET_PATHS } from "./lib/brand-assets.ts";
 import { HostProcessArchitecture, HostProcessPlatform } from "@t3tools/shared/hostProcess";
 
@@ -120,6 +125,45 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       assert.instanceOf(error, DesktopBuildVariantStampError);
       assert.equal(error.reason, "mismatch");
       assert.equal(error.actual, "standard");
+    }),
+  );
+
+  it.effect("accepts direct desktop build stamps for skipped packaging", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const outputDirectory = yield* fs.makeTempDirectoryScoped({
+        prefix: "t3code-desktop-build-",
+      });
+
+      const sideBuild = yield* Effect.promise(() =>
+        writeDesktopBuildVariantStamp({ outputDirectory, variant: "side" }),
+      );
+      assert.equal(sideBuild.variant, "side");
+      assert.equal(sideBuild.stampPath.endsWith(DESKTOP_BUILD_VARIANT_STAMP_FILE), true);
+      yield* validateDesktopBuildVariantStamp({
+        raw: yield* fs.readFileString(sideBuild.stampPath),
+        expected: "side",
+        stampPath: sideBuild.stampPath,
+      });
+
+      const standardBuild = yield* Effect.promise(() =>
+        writeDesktopBuildVariantStamp({ outputDirectory, variant: "standard" }),
+      );
+      assert.equal(standardBuild.variant, "standard");
+      yield* validateDesktopBuildVariantStamp({
+        raw: yield* fs.readFileString(standardBuild.stampPath),
+        expected: "standard",
+        stampPath: standardBuild.stampPath,
+      });
+
+      const mismatch = yield* Effect.flip(
+        validateDesktopBuildVariantStamp({
+          raw: yield* fs.readFileString(standardBuild.stampPath),
+          expected: "side",
+          stampPath: standardBuild.stampPath,
+        }),
+      );
+      assert.equal(mismatch.reason, "mismatch");
     }),
   );
 
