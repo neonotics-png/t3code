@@ -125,5 +125,8 @@ if [[ "$installed_bundle_id" != "$expected_bundle_id" || "$installed_version" !=
 fi
 
 trap - ERR
-open "$target_app"
-print "installed $target_app ($installed_version) and opened it once"
+if open "$target_app"; then
+  print "installed $target_app ($installed_version) and opened it once"
+else
+  print -u2 "installed $target_app ($installed_version), but could not open it"
+fi

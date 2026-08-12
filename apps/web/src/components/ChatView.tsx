@@ -4917,7 +4917,7 @@ function ChatViewContent(props: ChatViewProps) {
       );
       return;
     }
-    if (activePendingProgress) {
+    if (activePendingProgress && !sideChatRequested) {
       if (directAnnotation) {
         notifyDirectAnnotationAttached();
         return;
