@@ -19,6 +19,7 @@ import * as Crypto from "effect/Crypto";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -1214,14 +1215,19 @@ const make = Effect.gen(function* () {
     };
 
     const recoverTurnStartFailure = (cause: Cause.Cause<unknown>) =>
-      handleTurnStartFailure(cause, null).pipe(
+      (Cause.hasInterruptsOnly(cause)
+        ? Effect.failCause(cause)
+        : handleTurnStartFailure(cause, null)
+      ).pipe(
         Effect.catchCause((recoveryCause) =>
-          Effect.logWarning("provider command reactor failed to recover turn start failure", {
-            eventType: event.type,
-            threadId: event.payload.threadId,
-            cause: Cause.pretty(recoveryCause),
-            originalCause: Cause.pretty(cause),
-          }),
+          Cause.hasInterruptsOnly(recoveryCause)
+            ? Effect.failCause(recoveryCause)
+            : Effect.logWarning("provider command reactor failed to recover turn start failure", {
+                eventType: event.type,
+                threadId: event.payload.threadId,
+                cause: Cause.pretty(recoveryCause),
+                originalCause: Cause.pretty(cause),
+              }),
         ),
       );
 
@@ -1266,9 +1272,24 @@ const make = Effect.gen(function* () {
       return;
     }
 
-    yield* providerService
-      .sendTurn(sendTurnRequest.value)
-      .pipe(Effect.catchCause(recoverTurnStartFailure), Effect.forkScoped);
+    const sendTurnFiber = yield* threadLifecycleGuard.withPermits(1)(
+      Effect.gen(function* () {
+        const [deletedRecently, activeThread] = yield* Effect.all([
+          Cache.getOption(deletedThreadKeys, event.payload.threadId),
+          resolveThread(event.payload.threadId),
+        ]);
+        if (Option.isSome(deletedRecently) || activeThread?.deletedAt !== null) {
+          yield* providerService
+            .stopSession({ threadId: event.payload.threadId })
+            .pipe(Effect.ignoreCause({ log: true }));
+          return Option.none();
+        }
+        return Option.some(yield* providerService.sendTurn(sendTurnRequest.value).pipe(Effect.forkChild));
+      }),
+    );
+    if (Option.isSome(sendTurnFiber)) {
+      yield* Fiber.join(sendTurnFiber.value).pipe(Effect.catchCause(recoverTurnStartFailure));
+    }
   });
 
   const processTurnInterruptRequested = Effect.fn("processTurnInterruptRequested")(function* (
@@ -1506,12 +1527,11 @@ const make = Effect.gen(function* () {
         yield* turnStartWorkersGuard.withPermits(1)(
           Effect.gen(function* () {
             const turnStartWorker = turnStartWorkers.get(event.payload.threadId);
-            if (turnStartWorker === undefined) {
-              return;
+            if (turnStartWorker !== undefined) {
+              turnStartWorkers.delete(event.payload.threadId);
+              yield* turnStartWorker.shutdown;
+              yield* turnStartWorker.drain;
             }
-            turnStartWorkers.delete(event.payload.threadId);
-            yield* turnStartWorker.shutdown;
-            yield* turnStartWorker.drain;
           }),
         );
         return;

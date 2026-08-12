@@ -157,6 +157,7 @@ describe("ProviderCommandReactor", () => {
     readonly forkSessionEffect?: (
       session: ProviderSession,
     ) => Effect.Effect<ProviderSession, ProviderAdapterRequestError>;
+    readonly sendTurnEffect?: () => Effect.Effect<void, ProviderAdapterRequestError>;
   }) {
     const now = "2026-01-01T00:00:00.000Z";
     const baseDir =
@@ -262,18 +263,20 @@ describe("ProviderCommandReactor", () => {
         return startedSession;
       }),
     );
-    const sendTurn = vi.fn<ProviderServiceShape["sendTurn"]>((input) => {
+    const sendTurn = vi.fn<ProviderServiceShape["sendTurn"]>((request) => {
       const threadId =
-        typeof input === "object" &&
-        input !== null &&
-        "threadId" in input &&
-        typeof input.threadId === "string"
-          ? ThreadId.make(input.threadId)
+        typeof request === "object" &&
+        request !== null &&
+        "threadId" in request &&
+        typeof request.threadId === "string"
+          ? ThreadId.make(request.threadId)
           : ThreadId.make("thread-1");
-      return Effect.succeed({
-        threadId,
-        turnId: asTurnId(`turn-${String(threadId)}`),
-      });
+      return (input?.sendTurnEffect?.() ?? Effect.void).pipe(
+        Effect.as({
+          threadId,
+          turnId: asTurnId(`turn-${String(threadId)}`),
+        }),
+      );
     });
     const interruptTurn = vi.fn((_: unknown) => Effect.void);
     const respondToRequest = vi.fn<ProviderServiceShape["respondToRequest"]>(() => Effect.void);
@@ -743,6 +746,74 @@ describe("ProviderCommandReactor", () => {
     expect(await harness.runEffect(Deferred.isDone(forkCancelled))).toBe(true);
     expect(await harness.turnStartWorkerCount()).toBe(0);
     expect(harness.sendTurn).not.toHaveBeenCalled();
+  });
+
+  it("cancels a side-chat first-turn send when the side-chat is deleted", async () => {
+    const sendStarted = Effect.runSync(Deferred.make<void>());
+    const sendCancelled = Effect.runSync(Deferred.make<void>());
+    const harness = await createHarness({
+      sendTurnEffect: () =>
+        Deferred.succeed(sendStarted, undefined).pipe(
+          Effect.andThen(Effect.never),
+          Effect.onInterrupt(() => Deferred.succeed(sendCancelled, undefined)),
+        ),
+    });
+    const parentThreadId = ThreadId.make("thread-1");
+    const sideChatThreadId = ThreadId.make("thread-side-chat-send-cancelled");
+    const now = "2026-01-01T00:00:00.000Z";
+
+    await harness.runEffect(
+      harness.engine.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("cmd-create-side-chat-send-cancelled"),
+        threadId: sideChatThreadId,
+        projectId: asProjectId("project-1"),
+        sideChatParentThreadId: parentThreadId,
+        title: "BTW: cancel send",
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("codex"),
+          model: "gpt-5-codex",
+        },
+        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        runtimeMode: "approval-required",
+        branch: null,
+        worktreePath: null,
+        createdAt: now,
+      }),
+    );
+    await harness.runEffect(
+      harness.engine.dispatch({
+        type: "thread.turn.start",
+        commandId: CommandId.make("cmd-turn-side-chat-send-cancelled"),
+        threadId: sideChatThreadId,
+        forkFromThreadId: parentThreadId,
+        message: {
+          messageId: asMessageId("user-message-side-chat-send-cancelled"),
+          role: "user",
+          text: "cancel this send",
+          attachments: [],
+        },
+        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        runtimeMode: "approval-required",
+        createdAt: now,
+      }),
+    );
+    await harness.runEffect(Deferred.await(sendStarted));
+
+    await harness.runEffect(
+      harness.engine.dispatch({
+        type: "thread.delete",
+        commandId: CommandId.make("cmd-delete-side-chat-send-cancelled"),
+        threadId: sideChatThreadId,
+      }),
+    );
+    await harness.drain();
+
+    expect(await harness.runEffect(Deferred.isDone(sendCancelled))).toBe(true);
+    expect(await harness.turnStartWorkerCount()).toBe(0);
+    expect(harness.forkSession).toHaveBeenCalledTimes(1);
+    expect(harness.startSession).not.toHaveBeenCalled();
+    expect(harness.sendTurn).toHaveBeenCalledTimes(1);
   });
 
   it("forks a side-chat provider session before sending its first turn", async () => {
