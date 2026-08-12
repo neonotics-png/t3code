@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// @effect-diagnostics nodeBuiltinImport:off - Build bootstrap writes its stamp before an Effect runtime exists.
 
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

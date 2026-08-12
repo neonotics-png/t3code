@@ -981,6 +981,7 @@ routing.layer("ProviderServiceLive routing", (it) => {
         runtimeMode: "full-access",
       });
       routing.codex.startSession.mockClear();
+      routing.codex.stopSession.mockClear();
       routing.codex.startSession.mockImplementationOnce((input) =>
         Effect.fail(
           new ProviderAdapterProcessError({
@@ -1002,6 +1003,7 @@ routing.layer("ProviderServiceLive routing", (it) => {
       );
       yield* Effect.yieldNow;
       assert.equal(routing.codex.startSession.mock.calls.length, 1);
+      assert.deepEqual(routing.codex.stopSession.mock.calls, [[sourceThreadId]]);
 
       yield* advanceTestClock(1_000);
       const target = yield* Fiber.join(forkFiber);

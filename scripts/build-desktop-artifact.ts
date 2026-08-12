@@ -49,7 +49,9 @@ const BuildArch = Schema.Literals(["arm64", "x64", "universal"]);
 const DesktopBuildVariantStamp = Schema.Struct({
   variant: Schema.Literals(["standard", "side"]),
 });
-const decodeDesktopBuildVariantStamp = Schema.decodeUnknownSync(DesktopBuildVariantStamp);
+const decodeDesktopBuildVariantStamp = Schema.decodeUnknownSync(
+  Schema.fromJsonString(DesktopBuildVariantStamp),
+);
 
 const WorkspaceConfig = Schema.Struct({
   catalog: Schema.optional(Schema.Record(Schema.String, Schema.String)),
@@ -420,7 +422,7 @@ export const validateDesktopBuildVariantStamp = Effect.fn("validateDesktopBuildV
     readonly stampPath: string;
   }) {
     const stamp = yield* Effect.try({
-      try: () => decodeDesktopBuildVariantStamp(JSON.parse(input.raw)),
+      try: () => decodeDesktopBuildVariantStamp(input.raw),
       catch: () =>
         new DesktopBuildVariantStampError({
           reason: "invalid",

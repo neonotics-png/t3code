@@ -746,6 +746,7 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
           ),
         );
       const resumeCursor = yield* forkWhenWriterIsAvailable();
+      let releasedForkWriter = false;
       const startForkWhenWriterIsAvailable = (): Effect.Effect<
         ProviderSession,
         ProviderServiceError
@@ -755,9 +756,17 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
           resumeCursor,
         }).pipe(
           Effect.catchIf(isCodexActiveWriterError, () =>
-            Effect.sleep(FORK_SOURCE_POLL_INTERVAL).pipe(
-              Effect.andThen(Effect.suspend(startForkWhenWriterIsAvailable)),
-            ),
+            Effect.gen(function* () {
+              if (!releasedForkWriter) {
+                releasedForkWriter = true;
+                // Some Codex versions acknowledge thread/unsubscribe before
+                // releasing the forked conversation's writer. Closing the
+                // source runtime releases it deterministically; the parent
+                // remains resumable from its persisted native cursor.
+                yield* source.adapter.stopSession(sourceThreadId);
+              }
+              yield* Effect.sleep(FORK_SOURCE_POLL_INTERVAL);
+            }).pipe(Effect.andThen(Effect.suspend(startForkWhenWriterIsAvailable))),
           ),
         );
       const session = yield* startForkWhenWriterIsAvailable();
