@@ -102,15 +102,32 @@ rollback() {
   fi
   rollback_started=true
   trap - ERR INT TERM HUP
+  local rollback_failed=false
   if [[ -e "$target_app" ]]; then
     local failed_app="$trash_root/${target_app:t:r}.failed-$(date +%Y%m%d-%H%M%S)-$$.app"
-    mv "$target_app" "$failed_app" || true
+    if ! mv "$target_app" "$failed_app"; then
+      rollback_failed=true
+    fi
   fi
   if [[ -n "$backup_app" && -e "$backup_app" ]]; then
-    mv "$backup_app" "$target_app" || true
+    if [[ -e "$target_app" ]] || ! mv "$backup_app" "$target_app"; then
+      rollback_failed=true
+    fi
   fi
-  open "$target_app" || true
-  print -u2 "installation failed; the previous app was restored"
+  if [[ "$rollback_failed" == true && -z "$backup_app" ]]; then
+    print -u2 "installation failed and rollback could not remove the incomplete app at $target_app"
+    exit 70
+  fi
+  if [[ "$rollback_failed" == true || ( -n "$backup_app" && ! -e "$target_app" ) ]]; then
+    print -u2 "installation failed and rollback could not restore the previous app; backup preserved at $backup_app"
+    exit 70
+  fi
+  if [[ -n "$backup_app" ]]; then
+    open "$target_app" || true
+    print -u2 "installation failed; the previous app was restored"
+  else
+    print -u2 "installation failed; no previous app needed restoration"
+  fi
   exit "$failure_status"
 }
 trap 'rollback $?' ERR

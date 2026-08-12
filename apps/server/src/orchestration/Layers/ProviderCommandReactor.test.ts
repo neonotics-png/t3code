@@ -150,7 +150,11 @@ describe("ProviderCommandReactor", () => {
     readonly requiresNewThreadForModelChange?: boolean;
     readonly titleRegenerationCompletionDispatchFailures?: number;
     readonly titleRegenerationBeforeStart?: "one" | "two";
+    readonly pendingForkBeforeStart?: boolean;
     readonly startSessionEffect?: (
+      session: ProviderSession,
+    ) => Effect.Effect<ProviderSession, ProviderAdapterRequestError>;
+    readonly forkSessionEffect?: (
       session: ProviderSession,
     ) => Effect.Effect<ProviderSession, ProviderAdapterRequestError>;
   }) {
@@ -229,28 +233,33 @@ describe("ProviderCommandReactor", () => {
         ),
       );
     });
-    const forkSession = vi.fn<ProviderServiceShape["forkSession"]>((sourceThreadId, input) =>
-      Effect.sync(() => {
+    const forkSession = vi.fn<ProviderServiceShape["forkSession"]>((sourceThreadId, rawInput) =>
+      Effect.gen(function* () {
         const session: ProviderSession = {
           provider:
-            input.provider ??
-            ProviderDriverKind.make(input.modelSelection?.instanceId ?? modelSelection.instanceId),
-          ...(input.providerInstanceId !== undefined
-            ? { providerInstanceId: input.providerInstanceId }
+            rawInput.provider ??
+            ProviderDriverKind.make(
+              rawInput.modelSelection?.instanceId ?? modelSelection.instanceId,
+            ),
+          ...(rawInput.providerInstanceId !== undefined
+            ? { providerInstanceId: rawInput.providerInstanceId }
             : {}),
           status: "ready",
-          runtimeMode: input.runtimeMode,
-          ...(input.cwd !== undefined ? { cwd: input.cwd } : {}),
-          ...(input.modelSelection?.model !== undefined
-            ? { model: input.modelSelection.model }
+          runtimeMode: rawInput.runtimeMode,
+          ...(rawInput.cwd !== undefined ? { cwd: rawInput.cwd } : {}),
+          ...(rawInput.modelSelection?.model !== undefined
+            ? { model: rawInput.modelSelection.model }
             : {}),
-          threadId: input.threadId,
+          threadId: rawInput.threadId,
           resumeCursor: { forkFromThreadId: sourceThreadId },
           createdAt: now,
           updatedAt: now,
         };
-        runtimeSessions.push(session);
-        return session;
+        const startedSession = yield* (
+          input?.forkSessionEffect?.(session) ?? Effect.succeed(session)
+        );
+        runtimeSessions.push(startedSession);
+        return startedSession;
       }),
     );
     const sendTurn = vi.fn<ProviderServiceShape["sendTurn"]>((input) => {
@@ -516,6 +525,61 @@ describe("ProviderCommandReactor", () => {
         }),
       );
     }
+    if (input?.pendingForkBeforeStart === true) {
+      const sideChatThreadId = ThreadId.make("thread-side-chat-recovery");
+      await Effect.runPromise(
+        engine.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("cmd-create-side-chat-recovery"),
+          threadId: sideChatThreadId,
+          projectId: asProjectId("project-1"),
+          sideChatParentThreadId: ThreadId.make("thread-1"),
+          title: "BTW: recover",
+          modelSelection,
+          interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+          runtimeMode: "approval-required",
+          branch: null,
+          worktreePath: null,
+          createdAt: now,
+        }),
+      );
+      await Effect.runPromise(
+        engine.dispatch({
+          type: "thread.turn.start",
+          commandId: CommandId.make("cmd-turn-side-chat-recovery"),
+          threadId: sideChatThreadId,
+          forkFromThreadId: ThreadId.make("thread-1"),
+          message: {
+            messageId: asMessageId("user-message-side-chat-recovery"),
+            role: "user",
+            text: "recover me",
+            attachments: [],
+          },
+          interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+          runtimeMode: "approval-required",
+          createdAt: now,
+        }),
+      );
+      await Effect.runPromise(
+        engine.dispatch({
+          type: "thread.session.set",
+          commandId: CommandId.make("cmd-session-side-chat-recovery"),
+          threadId: sideChatThreadId,
+          session: {
+            threadId: sideChatThreadId,
+            status: "starting",
+            providerName: "codex",
+            providerInstanceId: modelSelection.instanceId,
+            pendingForkFromThreadId: ThreadId.make("thread-1"),
+            runtimeMode: "approval-required",
+            activeTurnId: null,
+            lastError: null,
+            updatedAt: now,
+          },
+          createdAt: now,
+        }),
+      );
+    }
 
     scope = await Effect.runPromise(Scope.make("sequential"));
     await Effect.runPromise(reactor.start().pipe(Scope.provide(scope)));
@@ -615,6 +679,7 @@ describe("ProviderCommandReactor", () => {
         commandId: CommandId.make("cmd-thread-create-side-chat"),
         threadId: targetThreadId,
         projectId: asProjectId("project-1"),
+        sideChatParentThreadId: sourceThreadId,
         title: "BTW: explain this",
         modelSelection: {
           instanceId: ProviderInstanceId.make("codex"),
@@ -661,6 +726,162 @@ describe("ProviderCommandReactor", () => {
     });
   });
 
+  it("processes parent responses while a side-chat fork is waiting", async () => {
+    const forkRelease = Effect.runSync(Deferred.make<void>());
+    const harness = await createHarness({
+      forkSessionEffect: (session) => Deferred.await(forkRelease).pipe(Effect.as(session)),
+    });
+    const now = "2026-01-01T00:00:00.000Z";
+    const parentThreadId = ThreadId.make("thread-1");
+    const sideChatThreadId = ThreadId.make("thread-side-chat-waiting");
+
+    await harness.runEffect(
+      harness.engine.dispatch({
+        type: "thread.session.set",
+        commandId: CommandId.make("cmd-parent-session-running"),
+        threadId: parentThreadId,
+        session: {
+          threadId: parentThreadId,
+          status: "running",
+          providerName: "codex",
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          runtimeMode: "approval-required",
+          activeTurnId: null,
+          lastError: null,
+          updatedAt: now,
+        },
+        createdAt: now,
+      }),
+    );
+    await harness.runEffect(
+      harness.engine.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("cmd-create-side-chat-waiting"),
+        threadId: sideChatThreadId,
+        projectId: asProjectId("project-1"),
+        sideChatParentThreadId: parentThreadId,
+        title: "BTW: waiting",
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("codex"),
+          model: "gpt-5-codex",
+        },
+        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        runtimeMode: "approval-required",
+        branch: null,
+        worktreePath: null,
+        createdAt: now,
+      }),
+    );
+    await harness.runEffect(
+      harness.engine.dispatch({
+        type: "thread.turn.start",
+        commandId: CommandId.make("cmd-turn-side-chat-waiting"),
+        threadId: sideChatThreadId,
+        forkFromThreadId: parentThreadId,
+        message: {
+          messageId: asMessageId("user-message-side-chat-waiting"),
+          role: "user",
+          text: "wait for the writer",
+          attachments: [],
+        },
+        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        runtimeMode: "approval-required",
+        createdAt: now,
+      }),
+    );
+    await waitFor(() => harness.forkSession.mock.calls.length === 1);
+
+    await harness.runEffect(
+      harness.engine.dispatch({
+        type: "thread.approval.respond",
+        commandId: CommandId.make("cmd-parent-approval-while-fork-waits"),
+        threadId: parentThreadId,
+        requestId: asApprovalRequestId("approval-while-fork-waits"),
+        decision: "accept",
+        createdAt: now,
+      }),
+    );
+    await waitFor(() => harness.respondToRequest.mock.calls.length === 1);
+    expect(harness.sendTurn.mock.calls.length).toBe(0);
+
+    await Effect.runPromise(Deferred.succeed(forkRelease, undefined));
+    await waitFor(() => harness.sendTurn.mock.calls.length === 1);
+  });
+
+  it("recovers a persisted pending side-chat fork on startup", async () => {
+    const harness = await createHarness({ pendingForkBeforeStart: true });
+
+    await waitFor(() => harness.forkSession.mock.calls.length === 1);
+    await waitFor(() => harness.sendTurn.mock.calls.length === 1);
+    expect(harness.forkSession.mock.calls[0]?.[0]).toBe(ThreadId.make("thread-1"));
+    expect(harness.sendTurn.mock.calls[0]?.[0]).toMatchObject({
+      threadId: ThreadId.make("thread-side-chat-recovery"),
+      input: "recover me",
+    });
+  });
+
+  it("stops a side-chat session created after deletion wins", async () => {
+    const forkRelease = Effect.runSync(Deferred.make<void>());
+    const harness = await createHarness({
+      forkSessionEffect: (session) => Deferred.await(forkRelease).pipe(Effect.as(session)),
+    });
+    const now = "2026-01-01T00:00:00.000Z";
+    const parentThreadId = ThreadId.make("thread-1");
+    const sideChatThreadId = ThreadId.make("thread-side-chat-deleted-during-fork");
+
+    await harness.runEffect(
+      harness.engine.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("cmd-create-side-chat-deleted-during-fork"),
+        threadId: sideChatThreadId,
+        projectId: asProjectId("project-1"),
+        sideChatParentThreadId: parentThreadId,
+        title: "BTW: delete",
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("codex"),
+          model: "gpt-5-codex",
+        },
+        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        runtimeMode: "approval-required",
+        branch: null,
+        worktreePath: null,
+        createdAt: now,
+      }),
+    );
+    await harness.runEffect(
+      harness.engine.dispatch({
+        type: "thread.turn.start",
+        commandId: CommandId.make("cmd-turn-side-chat-deleted-during-fork"),
+        threadId: sideChatThreadId,
+        forkFromThreadId: parentThreadId,
+        message: {
+          messageId: asMessageId("user-message-side-chat-deleted-during-fork"),
+          role: "user",
+          text: "delete while waiting",
+          attachments: [],
+        },
+        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        runtimeMode: "approval-required",
+        createdAt: now,
+      }),
+    );
+    await waitFor(() => harness.forkSession.mock.calls.length === 1);
+    await harness.runEffect(
+      harness.engine.dispatch({
+        type: "thread.delete",
+        commandId: CommandId.make("cmd-delete-parent-during-side-chat-fork"),
+        threadId: parentThreadId,
+      }),
+    );
+    await Effect.runPromise(Deferred.succeed(forkRelease, undefined));
+
+    await waitFor(() => harness.stopSession.mock.calls.length === 1);
+    expect(harness.sendTurn.mock.calls.length).toBe(0);
+    expect(harness.runtimeSessions.some((session) => session.threadId === sideChatThreadId)).toBe(
+      false,
+    );
+  });
+
   it("retries a failed side-chat startup through the original native fork", async () => {
     const harness = await createHarness();
     const now = "2026-01-01T00:00:00.000Z";
@@ -682,6 +903,7 @@ describe("ProviderCommandReactor", () => {
         commandId: CommandId.make("cmd-thread-create-side-chat-retry"),
         threadId: targetThreadId,
         projectId: asProjectId("project-1"),
+        sideChatParentThreadId: sourceThreadId,
         title: "BTW: retry this",
         modelSelection: {
           instanceId: ProviderInstanceId.make("codex"),
@@ -793,6 +1015,7 @@ describe("ProviderCommandReactor", () => {
         commandId: CommandId.make("cmd-thread-create-side-chat-send-failure"),
         threadId: targetThreadId,
         projectId: asProjectId("project-1"),
+        sideChatParentThreadId: sourceThreadId,
         title: "BTW: fail after binding",
         modelSelection: {
           instanceId: ProviderInstanceId.make("codex"),
@@ -889,6 +1112,7 @@ describe("ProviderCommandReactor", () => {
         commandId: CommandId.make("cmd-thread-create-side-chat-recovered-runtime"),
         threadId: targetThreadId,
         projectId: asProjectId("project-1"),
+        sideChatParentThreadId: sourceThreadId,
         title: "BTW: recover runtime",
         modelSelection: {
           instanceId: ProviderInstanceId.make("codex"),

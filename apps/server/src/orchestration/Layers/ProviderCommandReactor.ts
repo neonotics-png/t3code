@@ -22,8 +22,12 @@ import * as Equal from "effect/Equal";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
+import {
+  makeDrainableWorker,
+  type DrainableWorker,
+} from "@t3tools/shared/DrainableWorker";
 
 import { resolveThreadWorkspaceCwd } from "../../checkpointing/Utils.ts";
 import { increment, orchestrationEventsProcessedTotal } from "../../observability/Metrics.ts";
@@ -58,7 +62,8 @@ type ProviderIntentEvent = Extract<
       | "thread.turn-interrupt-requested"
       | "thread.approval-response-requested"
       | "thread.user-input-response-requested"
-      | "thread.session-stop-requested";
+      | "thread.session-stop-requested"
+      | "thread.deleted";
   }
 >;
 
@@ -85,8 +90,9 @@ function mapProviderSessionStatusToOrchestrationStatus(
   }
 }
 
-const turnStartKeyForEvent = (event: ProviderIntentEvent): string =>
-  event.commandId !== null ? `command:${event.commandId}` : `event:${event.eventId}`;
+const turnStartKeyForEvent = (
+  event: Extract<ProviderIntentEvent, { type: "thread.turn-start-requested" }>,
+): string => `thread:${event.payload.threadId}:message:${event.payload.messageId}`;
 
 const HANDLED_TURN_START_KEY_MAX = 10_000;
 const HANDLED_TURN_START_KEY_TTL = Duration.minutes(30);
@@ -324,6 +330,11 @@ const make = Effect.gen(function* () {
     crypto.randomUUIDv4.pipe(Effect.map((uuid) => CommandId.make(`server:${tag}:${uuid}`)));
   const serverEventId = () => crypto.randomUUIDv4.pipe(Effect.map(EventId.make));
   const handledTurnStartKeys = yield* Cache.make<string, true>({
+    capacity: HANDLED_TURN_START_KEY_MAX,
+    timeToLive: HANDLED_TURN_START_KEY_TTL,
+    lookup: () => Effect.succeed(true),
+  });
+  const deletedThreadKeys = yield* Cache.make<ThreadId, true>({
     capacity: HANDLED_TURN_START_KEY_MAX,
     timeToLive: HANDLED_TURN_START_KEY_TTL,
     lookup: () => Effect.succeed(true),
@@ -669,6 +680,24 @@ const make = Effect.gen(function* () {
         });
       });
 
+    const rejectSessionIfThreadWasDeleted = Effect.fnUntraced(function* (
+      session: ProviderSession,
+    ) {
+      const [deletedRecently, activeThread] = yield* Effect.all([
+        Cache.getOption(deletedThreadKeys, threadId),
+        resolveThread(threadId),
+      ]);
+      if (Option.isNone(deletedRecently) && activeThread !== undefined) {
+        return;
+      }
+      yield* providerService.stopSession({ threadId }).pipe(Effect.ignoreCause({ log: true }));
+      return yield* new ProviderAdapterRequestError({
+        provider: providerErrorLabel(session.provider),
+        method: "thread.turn.start",
+        detail: `Thread '${threadId}' was deleted while its provider session was starting.`,
+      });
+    });
+
     const existingSessionThreadId =
       thread.session && thread.session.status !== "stopped" && activeSession ? thread.id : null;
     if (existingSessionThreadId) {
@@ -697,6 +726,7 @@ const make = Effect.gen(function* () {
         !shouldRestartForModelSelectionChange
       ) {
         if (pendingForkFromThreadId !== undefined && activeSession !== undefined) {
+          yield* rejectSessionIfThreadWasDeleted(activeSession);
           yield* bindSessionToThread(activeSession);
         }
         return existingSessionThreadId;
@@ -735,6 +765,7 @@ const make = Effect.gen(function* () {
         runtimeMode: restartedSession.runtimeMode,
         cwd: restartedSession.cwd,
       });
+      yield* rejectSessionIfThreadWasDeleted(restartedSession);
       yield* bindSessionToThread(restartedSession);
       return restartedSession.threadId;
     }
@@ -749,6 +780,7 @@ const make = Effect.gen(function* () {
           runtimeMode: desiredRuntimeMode,
         })
       : yield* startProviderSession(undefined);
+    yield* rejectSessionIfThreadWasDeleted(startedSession);
     yield* bindSessionToThread(startedSession);
     return startedSession.threadId;
   });
@@ -1371,6 +1403,62 @@ const make = Effect.gen(function* () {
     });
   });
 
+  type TurnStartRequestedEvent = Extract<
+    ProviderIntentEvent,
+    { type: "thread.turn-start-requested" }
+  >;
+  const processTurnStartRequestedSafely = (event: TurnStartRequestedEvent) =>
+    processTurnStartRequested(event).pipe(
+      Effect.catchCause((cause) => {
+        if (Cause.hasInterruptsOnly(cause)) {
+          return Effect.interrupt;
+        }
+        return Effect.logWarning("provider command reactor failed to process turn start", {
+          eventType: event.type,
+          threadId: event.payload.threadId,
+          cause: Cause.pretty(cause),
+        });
+      }),
+    );
+  type TurnStartWorkerEntry = {
+    readonly worker: DrainableWorker<TurnStartRequestedEvent>;
+    outstanding: number;
+  };
+  const turnStartWorkers = new Map<ThreadId, TurnStartWorkerEntry>();
+  const turnStartWorkersGuard = yield* Semaphore.make(1);
+  const enqueueTurnStart = Effect.fn("enqueueTurnStart")(function* (
+    event: TurnStartRequestedEvent,
+  ) {
+    yield* turnStartWorkersGuard.withPermits(1)(
+      Effect.gen(function* () {
+        const existing = turnStartWorkers.get(event.payload.threadId);
+        if (existing !== undefined) {
+          existing.outstanding += 1;
+          yield* existing.worker.enqueue(event);
+          return;
+        }
+        let entry: TurnStartWorkerEntry;
+        const worker = yield* makeDrainableWorker((nextEvent: TurnStartRequestedEvent) =>
+          processTurnStartRequestedSafely(nextEvent).pipe(
+            Effect.ensuring(
+              turnStartWorkersGuard.withPermits(1)(
+                Effect.sync(() => {
+                  entry.outstanding -= 1;
+                  if (entry.outstanding === 0) {
+                    turnStartWorkers.delete(nextEvent.payload.threadId);
+                  }
+                }),
+              ),
+            ),
+          ),
+        );
+        entry = { worker, outstanding: 1 };
+        turnStartWorkers.set(event.payload.threadId, entry);
+        yield* worker.enqueue(event);
+      }),
+    );
+  });
+
   const processDomainEvent = Effect.fn("processDomainEvent")(function* (
     event: ProviderIntentEvent,
   ) {
@@ -1400,7 +1488,7 @@ const make = Effect.gen(function* () {
         return;
       }
       case "thread.turn-start-requested":
-        yield* processTurnStartRequested(event);
+        yield* enqueueTurnStart(event);
         return;
       case "thread.turn-interrupt-requested":
         yield* processTurnInterruptRequested(event);
@@ -1413,6 +1501,9 @@ const make = Effect.gen(function* () {
         return;
       case "thread.session-stop-requested":
         yield* processSessionStopRequested(event);
+        return;
+      case "thread.deleted":
+        yield* Cache.set(deletedThreadKeys, event.payload.threadId, true);
         return;
     }
   });
@@ -1452,13 +1543,66 @@ const make = Effect.gen(function* () {
         event.type === "thread.turn-interrupt-requested" ||
         event.type === "thread.approval-response-requested" ||
         event.type === "thread.user-input-response-requested" ||
-        event.type === "thread.session-stop-requested"
+        event.type === "thread.session-stop-requested" ||
+        event.type === "thread.deleted"
       ) {
         return yield* worker.enqueue(event);
       }
     });
 
     yield* forkParked(Stream.runForEach(orchestrationEngine.streamDomainEvents, processEvent));
+
+    const recoverPendingForks = Effect.fn("recoverPendingForks")(
+      function* () {
+        const snapshot = yield* projectionSnapshotQuery.getCommandReadModel();
+        for (const threadShell of snapshot.threads) {
+          const pendingForkFromThreadId = threadShell.session?.pendingForkFromThreadId;
+          if (
+            threadShell.deletedAt !== null ||
+            threadShell.sideChatParentThreadId == null ||
+            threadShell.session?.status !== "starting" ||
+            pendingForkFromThreadId == null
+          ) {
+            continue;
+          }
+          const thread = yield* resolveThread(threadShell.id);
+          const message = thread?.messages.findLast((entry) => entry.role === "user");
+          if (thread === undefined || message === undefined) {
+            continue;
+          }
+          const commandId = yield* serverCommandId("recover-pending-fork");
+          yield* enqueueTurnStart({
+            sequence: snapshot.snapshotSequence,
+            eventId: yield* serverEventId(),
+            aggregateKind: "thread",
+            aggregateId: thread.id,
+            type: "thread.turn-start-requested",
+            occurredAt: message.createdAt,
+            commandId,
+            causationEventId: null,
+            correlationId: commandId,
+            metadata: {},
+            payload: {
+              threadId: thread.id,
+              messageId: message.id,
+              modelSelection: thread.modelSelection,
+              runtimeMode: thread.runtimeMode,
+              interactionMode: thread.interactionMode,
+              forkFromThreadId: pendingForkFromThreadId,
+              createdAt: message.createdAt,
+            },
+          });
+        }
+      },
+      Effect.catchCause((cause) => {
+        if (Cause.hasInterruptsOnly(cause)) {
+          return Effect.interrupt;
+        }
+        return Effect.logWarning("provider command reactor failed to recover pending forks", {
+          cause: Cause.pretty(cause),
+        });
+      }),
+    );
 
     // The domain event stream is hot, so work pending before this reactor
     // starts cannot be resumed. Correlated completions only clear the request
@@ -1480,9 +1624,15 @@ const make = Effect.gen(function* () {
     );
     const activation = yield* ServerActivation;
     if (activation === undefined) {
+      yield* recoverPendingForks();
       yield* clearInterrupted;
     } else {
-      yield* forkParked(clearInterrupted);
+      yield* forkParked(
+        Effect.all([recoverPendingForks(), clearInterrupted], {
+          concurrency: "unbounded",
+          discard: true,
+        }),
+      );
     }
   });
 
@@ -1490,6 +1640,13 @@ const make = Effect.gen(function* () {
     start,
     drain: Effect.gen(function* () {
       yield* worker.drain;
+      yield* Effect.forEach(
+        turnStartWorkers.values(),
+        (turnStartWorker) => turnStartWorker.worker.drain,
+        {
+          concurrency: "unbounded",
+        },
+      );
       yield* threadTitleRegenerationWorker.drain;
     }),
   } satisfies ProviderCommandReactorShape;
