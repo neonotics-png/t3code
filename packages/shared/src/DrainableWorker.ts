@@ -10,6 +10,7 @@
  */
 import * as Scope from "effect/Scope";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as TxQueue from "effect/TxQueue";
 import * as TxRef from "effect/TxRef";
 
@@ -26,6 +27,8 @@ export interface DrainableWorker<A> {
    * Resolves when the queue is empty and the worker is idle (not processing).
    */
   readonly drain: Effect.Effect<void>;
+
+  readonly shutdown: Effect.Effect<void>;
 }
 
 /**
@@ -44,7 +47,7 @@ export const makeDrainableWorker = <A, E, R>(
     const queue = yield* Effect.acquireRelease(TxQueue.unbounded<A>(), TxQueue.shutdown);
     const outstanding = yield* TxRef.make(0);
 
-    yield* TxQueue.take(queue).pipe(
+    const fiber = yield* TxQueue.take(queue).pipe(
       Effect.tap((a) =>
         Effect.ensuring(
           process(a),
@@ -66,5 +69,10 @@ export const makeDrainableWorker = <A, E, R>(
         Effect.tx,
       );
 
-    return { enqueue, drain } satisfies DrainableWorker<A>;
+    const shutdown = Effect.gen(function* () {
+      yield* Fiber.interrupt(fiber);
+      yield* TxRef.set(outstanding, 0).pipe(Effect.tx);
+    });
+
+    return { enqueue, drain, shutdown } satisfies DrainableWorker<A>;
   });

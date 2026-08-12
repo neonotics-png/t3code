@@ -678,6 +678,73 @@ describe("ProviderCommandReactor", () => {
     expect(harness.sendTurn).toHaveBeenCalledTimes(3);
   });
 
+  it("cancels a side-chat fork worker when the side-chat is deleted", async () => {
+    const forkStarted = Effect.runSync(Deferred.make<void>());
+    const forkCancelled = Effect.runSync(Deferred.make<void>());
+    const harness = await createHarness({
+      forkSessionEffect: (session) =>
+        Deferred.succeed(forkStarted, undefined).pipe(
+          Effect.andThen(Effect.never),
+          Effect.onInterrupt(() => Deferred.succeed(forkCancelled, undefined)),
+          Effect.as(session),
+        ),
+    });
+    const parentThreadId = ThreadId.make("thread-1");
+    const sideChatThreadId = ThreadId.make("thread-side-chat-cancelled");
+    const now = "2026-01-01T00:00:00.000Z";
+
+    await harness.runEffect(
+      harness.engine.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("cmd-create-side-chat-cancelled"),
+        threadId: sideChatThreadId,
+        projectId: asProjectId("project-1"),
+        sideChatParentThreadId: parentThreadId,
+        title: "BTW: cancel",
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("codex"),
+          model: "gpt-5-codex",
+        },
+        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        runtimeMode: "approval-required",
+        branch: null,
+        worktreePath: null,
+        createdAt: now,
+      }),
+    );
+    await harness.runEffect(
+      harness.engine.dispatch({
+        type: "thread.turn.start",
+        commandId: CommandId.make("cmd-turn-side-chat-cancelled"),
+        threadId: sideChatThreadId,
+        forkFromThreadId: parentThreadId,
+        message: {
+          messageId: asMessageId("user-message-side-chat-cancelled"),
+          role: "user",
+          text: "cancel this fork",
+          attachments: [],
+        },
+        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        runtimeMode: "approval-required",
+        createdAt: now,
+      }),
+    );
+    await harness.runEffect(Deferred.await(forkStarted));
+
+    await harness.runEffect(
+      harness.engine.dispatch({
+        type: "thread.delete",
+        commandId: CommandId.make("cmd-delete-side-chat-cancelled"),
+        threadId: sideChatThreadId,
+      }),
+    );
+    await harness.drain();
+
+    expect(await harness.runEffect(Deferred.isDone(forkCancelled))).toBe(true);
+    expect(await harness.turnStartWorkerCount()).toBe(0);
+    expect(harness.sendTurn).not.toHaveBeenCalled();
+  });
+
   it("forks a side-chat provider session before sending its first turn", async () => {
     const harness = await createHarness();
     const now = "2026-01-01T00:00:00.000Z";

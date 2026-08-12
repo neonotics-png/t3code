@@ -425,7 +425,7 @@ const make = Effect.gen(function* () {
     readonly pendingForkFromThreadId?: ThreadId | null;
   }) {
     const thread = yield* resolveThread(input.threadId);
-    if (!thread) {
+    if (!thread || thread.deletedAt !== null) {
       return;
     }
     const session = thread.session;
@@ -1437,6 +1437,13 @@ const make = Effect.gen(function* () {
   ) {
     yield* turnStartWorkersGuard.withPermits(1)(
       Effect.gen(function* () {
+        const deleted = yield* Cache.getOption(
+          deletedThreadKeys,
+          event.payload.threadId,
+        );
+        if (Option.isSome(deleted)) {
+          return;
+        }
         const existing = turnStartWorkers.get(event.payload.threadId);
         if (existing !== undefined) {
           yield* existing.enqueue(event);
@@ -1495,6 +1502,17 @@ const make = Effect.gen(function* () {
       case "thread.deleted":
         yield* threadLifecycleGuard.withPermits(1)(
           Cache.set(deletedThreadKeys, event.payload.threadId, true),
+        );
+        yield* turnStartWorkersGuard.withPermits(1)(
+          Effect.gen(function* () {
+            const turnStartWorker = turnStartWorkers.get(event.payload.threadId);
+            if (turnStartWorker === undefined) {
+              return;
+            }
+            turnStartWorkers.delete(event.payload.threadId);
+            yield* turnStartWorker.shutdown;
+            yield* turnStartWorker.drain;
+          }),
         );
         return;
     }
