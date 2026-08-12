@@ -2,10 +2,11 @@ import type { Dispatch, ReactElement, ReactNode, SetStateAction } from "react";
 import { isValidElement } from "react";
 import { AsyncResult } from "effect/unstable/reactivity";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId, TurnId } from "@t3tools/contracts";
 
 const commands = vi.hoisted(() => ({
   startTurn: Symbol("startTurn"),
+  interruptTurn: Symbol("interruptTurn"),
   respondToApproval: Symbol("respondToApproval"),
   respondToUserInput: Symbol("respondToUserInput"),
 }));
@@ -13,6 +14,7 @@ const commands = vi.hoisted(() => ({
 const testState = vi.hoisted(() => ({
   thread: null as unknown,
   startTurn: vi.fn(),
+  interruptTurn: vi.fn(),
   respondToApproval: vi.fn(),
   respondToUserInput: vi.fn(),
 }));
@@ -91,6 +93,7 @@ vi.mock("~/state/use-atom-command", () => ({
   useAtomCommand: (command: symbol) => {
     if (command === commands.respondToApproval) return testState.respondToApproval;
     if (command === commands.respondToUserInput) return testState.respondToUserInput;
+    if (command === commands.interruptTurn) return testState.interruptTurn;
     return testState.startTurn;
   },
 }));
@@ -101,6 +104,7 @@ import { ComposerPendingApprovalActions } from "./chat/ComposerPendingApprovalAc
 import { ComposerPendingApprovalPanel } from "./chat/ComposerPendingApprovalPanel";
 import { ComposerPendingUserInputPanel } from "./chat/ComposerPendingUserInputPanel";
 import { SideChatPanel } from "./SideChatPanel";
+import { Button } from "./ui/button";
 
 type ElementWithChildren = ReactElement<{ children?: ReactNode }>;
 
@@ -115,6 +119,25 @@ function findElement<P>(node: ReactNode, type: ReactElement<P>["type"]): ReactEl
   if (!isValidElement(node)) return null;
   if (node.type === type) return node as ReactElement<P>;
   return findElement<P>((node as ElementWithChildren).props.children, type);
+}
+
+function findElementWhere<P>(
+  node: ReactNode,
+  type: ReactElement<P>["type"],
+  predicate: (props: P) => boolean,
+): ReactElement<P> | null {
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const match = findElementWhere(child, type, predicate);
+      if (match) return match;
+    }
+    return null;
+  }
+  if (!isValidElement(node)) return null;
+  if (node.type === type && predicate((node as ReactElement<P>).props)) {
+    return node as ReactElement<P>;
+  }
+  return findElementWhere((node as ElementWithChildren).props.children, type, predicate);
 }
 
 function activity(kind: string, payload: Record<string, unknown>) {
@@ -147,10 +170,40 @@ describe("SideChatPanel provider requests", () => {
   beforeEach(() => {
     hooks.reset();
     testState.startTurn.mockReset();
+    testState.interruptTurn.mockReset();
     testState.respondToApproval.mockReset();
     testState.respondToUserInput.mockReset();
     testState.respondToApproval.mockResolvedValue(AsyncResult.success({}));
     testState.respondToUserInput.mockResolvedValue(AsyncResult.success({}));
+    testState.interruptTurn.mockResolvedValue(AsyncResult.success({}));
+  });
+
+  it("interrupts the running child turn without leaving the panel", async () => {
+    testState.thread = {
+      messages: [],
+      activities: [],
+      session: {
+        status: "running",
+        activeTurnId: TurnId.make("side-turn-1"),
+      },
+    };
+
+    const stop = findElementWhere<React.ComponentProps<typeof Button>>(
+      renderPanel(),
+      Button,
+      (props) => props["aria-label"] === "Stop generation",
+    );
+    expect(stop).not.toBeNull();
+    stop?.props.onClick?.({} as never);
+    await flushPromises();
+
+    expect(testState.interruptTurn).toHaveBeenCalledWith({
+      environmentId: "environment-1",
+      input: {
+        threadId: "side-child-1",
+        turnId: "side-turn-1",
+      },
+    });
   });
 
   it("renders and answers child-thread approvals in the panel", async () => {

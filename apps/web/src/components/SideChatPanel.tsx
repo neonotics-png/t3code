@@ -9,7 +9,13 @@ import type {
   ProviderApprovalDecision,
   ThreadId,
 } from "@t3tools/contracts";
-import { ArrowUpIcon, ExternalLinkIcon, LoaderCircleIcon, MessagesSquareIcon } from "lucide-react";
+import {
+  ArrowUpIcon,
+  ExternalLinkIcon,
+  LoaderCircleIcon,
+  MessagesSquareIcon,
+  SquareIcon,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { newMessageId } from "~/lib/utils";
@@ -26,6 +32,7 @@ import {
 import { derivePendingApprovals, derivePendingUserInputs } from "../session-logic";
 
 import ChatMarkdown from "./ChatMarkdown";
+import { buildThreadTurnInterruptInput } from "./ChatView.logic";
 import { ComposerPendingApprovalActions } from "./chat/ComposerPendingApprovalActions";
 import { ComposerPendingApprovalPanel } from "./chat/ComposerPendingApprovalPanel";
 import { ComposerPendingUserInputPanel } from "./chat/ComposerPendingUserInputPanel";
@@ -45,6 +52,7 @@ export function SideChatPanel(props: {
   );
   const thread = useThread(threadRef);
   const startTurn = useAtomCommand(threadEnvironment.startTurn, { reportFailure: false });
+  const interruptTurn = useAtomCommand(threadEnvironment.interruptTurn, { reportFailure: false });
   const respondToApproval = useAtomCommand(threadEnvironment.respondToApproval, {
     reportFailure: false,
   });
@@ -53,6 +61,7 @@ export function SideChatPanel(props: {
   });
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
+  const [interrupting, setInterrupting] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [respondingApprovalIds, setRespondingApprovalIds] = useState<ApprovalRequestId[]>([]);
   const [respondingUserInputIds, setRespondingUserInputIds] = useState<ApprovalRequestId[]>([]);
@@ -65,6 +74,7 @@ export function SideChatPanel(props: {
   const scrollHostRef = useRef<HTMLDivElement | null>(null);
   const sessionBusy =
     thread?.session?.status === "starting" || thread?.session?.status === "running";
+  const sessionRunning = thread?.session?.status === "running";
   const messages = thread?.messages ?? [];
   const activities = thread?.activities ?? [];
   const pendingApprovals = useMemo(() => derivePendingApprovals(activities), [activities]);
@@ -139,6 +149,21 @@ export function SideChatPanel(props: {
     }
     setSending(false);
   }, [draft, props.environmentId, props.threadId, sending, sessionBusy, startTurn, thread]);
+
+  const onInterrupt = useCallback(async () => {
+    if (!thread || !sessionRunning || interrupting) return;
+    setInterrupting(true);
+    setSendError(null);
+    const result = await interruptTurn({
+      environmentId: props.environmentId,
+      input: buildThreadTurnInterruptInput({ id: props.threadId, session: thread.session }),
+    });
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      setSendError(error instanceof Error ? error.message : "Failed to interrupt the side turn.");
+    }
+    setInterrupting(false);
+  }, [interruptTurn, interrupting, props.environmentId, props.threadId, sessionRunning, thread]);
 
   const onRespondToApproval = useCallback(
     async (requestId: ApprovalRequestId, decision: ProviderApprovalDecision) => {
@@ -320,6 +345,26 @@ export function SideChatPanel(props: {
 
       <div className="border-t border-border/65 p-3">
         {sendError ? <p className="mb-2 text-destructive text-xs">{sendError}</p> : null}
+        {sessionRunning ? (
+          <div className="mb-2 flex justify-end">
+            <Button
+              type="button"
+              size="sm"
+              variant="destructive-outline"
+              className="gap-1.5"
+              disabled={interrupting}
+              onClick={() => void onInterrupt()}
+              aria-label="Stop generation"
+            >
+              {interrupting ? (
+                <LoaderCircleIcon className="size-3.5 animate-spin" />
+              ) : (
+                <SquareIcon className="size-3 fill-current" />
+              )}
+              Stop
+            </Button>
+          </div>
+        ) : null}
         {activePendingApproval ? (
           <div className="overflow-hidden rounded-xl border border-border/65 bg-muted/20">
             <ComposerPendingApprovalPanel
