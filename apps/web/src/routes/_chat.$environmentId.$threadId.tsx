@@ -42,10 +42,11 @@ function ChatThreadRouteView() {
     }
     return store.hasDraftThreadsInEnvironment(threadRef.environmentId);
   });
+  const serverThreadIsSideChat = serverThreadShell?.sideChatParentThreadId != null;
   const renderState = resolveThreadRouteRenderState({
     bootstrapComplete,
-    serverThreadShellExists: serverThreadShell !== null,
-    serverThreadDetailExists: serverThreadDetail !== null,
+    serverThreadShellExists: serverThreadShell !== null && !serverThreadIsSideChat,
+    serverThreadDetailExists: serverThreadDetail !== null && !serverThreadIsSideChat,
     serverThreadDetailDeleted: serverThreadStatus === "deleted",
     draftThreadExists,
   });
@@ -54,7 +55,7 @@ function ChatThreadRouteView() {
     shellExists: serverThreadShell !== null,
     status: serverThreadStatus,
   });
-  const serverThreadStarted = threadHasStarted(serverThreadDetail);
+  const serverThreadStarted = !serverThreadIsSideChat && threadHasStarted(serverThreadDetail);
   const environmentHasAnyThreads = environmentHasServerThreads || environmentHasDraftThreads;
 
   useEffect(() => {
@@ -80,7 +81,8 @@ function ChatThreadRouteView() {
 
   return (
     <SidebarInset className="h-svh min-h-0 overflow-hidden overscroll-y-none bg-background text-foreground md:h-dvh">
-      {renderState === "ready" || (renderState === "loading" && serverThreadShell !== null) ? (
+      {renderState === "ready" ||
+      (renderState === "loading" && serverThreadShell !== null && !serverThreadIsSideChat) ? (
         <ChatView
           environmentId={threadRef.environmentId}
           threadId={threadRef.threadId}

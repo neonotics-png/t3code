@@ -73,6 +73,11 @@ authenticated.
 - `vp run dist:desktop:dmg:side`: Builds the local `T3 Code Side.app` variant with the separate
   `com.neonotics.t3codeside` bundle identity and official auto-updates disabled. The Side app
   intentionally shares the standard production state and single-instance lock.
+- `scripts/install-macos-app-update.zsh`: Installs an already-built signed `.app` once, verifies its
+  bundle id/version/signature, moves the previous app to the macOS Trash for rollback, and opens the
+  replacement once. When the app being replaced hosts the current terminal, start this helper with
+  `nohup` and its optional delay argument. Do not wrap it in `launchctl submit`; a submitted job may
+  be kept alive and repeat the replacement/open cycle.
 - `vp run dist:desktop:linux`: Builds a Linux AppImage into `./release`.
 - `vp run dist:desktop:win`: Builds a Windows NSIS installer into `./release`. `:arm64` and `:x64`
   variants exist.

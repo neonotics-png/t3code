@@ -9,13 +9,7 @@ import type {
   ProviderApprovalDecision,
   ThreadId,
 } from "@t3tools/contracts";
-import {
-  ArrowUpIcon,
-  ExternalLinkIcon,
-  LoaderCircleIcon,
-  MessagesSquareIcon,
-  SquareIcon,
-} from "lucide-react";
+import { ArrowUpIcon, LoaderCircleIcon, MessagesSquareIcon, SquareIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { newMessageId } from "~/lib/utils";
@@ -44,7 +38,6 @@ export function SideChatPanel(props: {
   environmentId: EnvironmentId;
   threadId: ThreadId;
   cwd: string | undefined;
-  onOpenThread: () => void;
 }) {
   const threadRef = useMemo(
     () => scopeThreadRef(props.environmentId, props.threadId),
@@ -284,15 +277,6 @@ export function SideChatPanel(props: {
             This fork has the current context and won&apos;t steer the main thread.
           </p>
         </div>
-        <Button
-          size="sm"
-          variant="outline"
-          className="shrink-0 gap-1.5"
-          onClick={props.onOpenThread}
-        >
-          <ExternalLinkIcon className="size-3.5" />
-          Open thread
-        </Button>
       </div>
 
       <ScrollArea ref={scrollHostRef} className="min-h-0 flex-1" scrollFade>
@@ -420,7 +404,7 @@ export function SideChatPanel(props: {
                 <Button
                   type="submit"
                   size="sm"
-                  disabled={!activePendingProgress.activeAnswer || activePendingIsResponding}
+                  disabled={!activePendingProgress.canAdvance || activePendingIsResponding}
                 >
                   {activePendingProgress.isLastQuestion ? "Submit answer" : "Next"}
                 </Button>

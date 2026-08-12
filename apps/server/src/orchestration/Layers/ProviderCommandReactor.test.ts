@@ -253,7 +253,7 @@ describe("ProviderCommandReactor", () => {
         return session;
       }),
     );
-    const sendTurn = vi.fn((input: unknown) => {
+    const sendTurn = vi.fn<ProviderServiceShape["sendTurn"]>((input) => {
       const threadId =
         typeof input === "object" &&
         input !== null &&

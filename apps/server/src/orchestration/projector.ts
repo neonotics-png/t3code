@@ -291,6 +291,7 @@ export function projectEvent(
           {
             id: payload.threadId,
             projectId: payload.projectId,
+            sideChatParentThreadId: payload.sideChatParentThreadId ?? null,
             title: payload.title,
             modelSelection: payload.modelSelection,
             runtimeMode: payload.runtimeMode,

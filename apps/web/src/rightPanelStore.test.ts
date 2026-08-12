@@ -217,9 +217,9 @@ describe("rightPanelStore", () => {
     expect(selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, refB)).toBeNull();
   });
 
-  it("opens durable side-chat surfaces by child thread", () => {
-    const childThreadId = ThreadId.make("thread-side-chat");
-    useRightPanelStore.getState().openSideChat(refA, childThreadId, "BTW: explain this");
+  it("opens durable side-chat surfaces by sidechat id", () => {
+    const sideChatId = ThreadId.make("thread-side-chat");
+    useRightPanelStore.getState().openSideChat(refA, sideChatId, "BTW: explain this");
 
     expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA)).toEqual({
       isOpen: true,
@@ -228,7 +228,7 @@ describe("rightPanelStore", () => {
         {
           id: "side-chat:thread-side-chat",
           kind: "side-chat",
-          threadId: childThreadId,
+          threadId: sideChatId,
           title: "BTW: explain this",
         },
       ],
@@ -241,9 +241,9 @@ describe("rightPanelStore", () => {
       repository: "pingdotgg/t3code",
       number: 4909,
     };
-    const childThreadId = ThreadId.make("thread-side-chat");
+    const sideChatId = ThreadId.make("thread-side-chat");
     useRightPanelStore.getState().openPullRequest(refA, pullRequest);
-    useRightPanelStore.getState().openSideChat(refA, childThreadId, "BTW: explain this");
+    useRightPanelStore.getState().openSideChat(refA, sideChatId, "BTW: explain this");
 
     const state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
     expect(state.surfaces).toEqual([
@@ -255,21 +255,21 @@ describe("rightPanelStore", () => {
       {
         id: "side-chat:thread-side-chat",
         kind: "side-chat",
-        threadId: childThreadId,
+        threadId: sideChatId,
         title: "BTW: explain this",
       },
     ]);
     expect(state.activeSurfaceId).toBe("side-chat:thread-side-chat");
   });
 
-  it("removes side chats whose child threads are no longer active", () => {
-    const activeChildId = ThreadId.make("thread-side-chat-active");
-    const removedChildId = ThreadId.make("thread-side-chat-removed");
+  it("removes side chats whose internal records are no longer active", () => {
+    const activeSideChatId = ThreadId.make("thread-side-chat-active");
+    const removedSideChatId = ThreadId.make("thread-side-chat-removed");
     useRightPanelStore.getState().open(refA, "agents");
-    useRightPanelStore.getState().openSideChat(refA, activeChildId, "BTW: active");
-    useRightPanelStore.getState().openSideChat(refA, removedChildId, "BTW: removed");
+    useRightPanelStore.getState().openSideChat(refA, activeSideChatId, "BTW: active");
+    useRightPanelStore.getState().openSideChat(refA, removedSideChatId, "BTW: removed");
 
-    useRightPanelStore.getState().reconcileSideChatSurfaces(refA, [activeChildId]);
+    useRightPanelStore.getState().reconcileSideChatSurfaces(refA, [activeSideChatId]);
     expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA)).toEqual({
       isOpen: true,
       activeSurfaceId: "side-chat:thread-side-chat-active",
@@ -278,7 +278,7 @@ describe("rightPanelStore", () => {
         {
           id: "side-chat:thread-side-chat-active",
           kind: "side-chat",
-          threadId: activeChildId,
+          threadId: activeSideChatId,
           title: "BTW: active",
         },
       ],

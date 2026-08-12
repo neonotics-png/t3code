@@ -36,6 +36,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 
 import {
+  ProviderAdapterProcessError,
   ProviderAdapterRequestError,
   ProviderAdapterSessionNotFoundError,
   ProviderUnsupportedError,
@@ -115,8 +116,9 @@ function makeFakeCodexAdapter(provider: ProviderDriverKind = CODEX_DRIVER) {
     }),
   );
 
-  const forkThread = vi.fn((threadId: ThreadId) =>
-    Effect.succeed({ threadId: `provider-fork-${String(threadId)}` }),
+  const forkThread = vi.fn(
+    (threadId: ThreadId): Effect.Effect<{ threadId: string }, ProviderAdapterError> =>
+      Effect.succeed({ threadId: `provider-fork-${String(threadId)}` }),
   );
 
   const sendTurn = vi.fn(
@@ -904,6 +906,52 @@ routing.layer("ProviderServiceLive routing", (it) => {
         true,
       );
 
+      yield* provider.stopSession({ threadId: targetThreadId });
+      yield* provider.stopSession({ threadId: sourceThreadId });
+    }),
+  );
+
+  it.effect("retries the native fork when Codex briefly retains the parent writer", () =>
+    Effect.gen(function* () {
+      const provider = yield* ProviderService.ProviderService;
+      const sourceThreadId = asThreadId("thread-fork-writer-race-source");
+      const targetThreadId = asThreadId("thread-fork-writer-race-target");
+
+      yield* provider.startSession(sourceThreadId, {
+        provider: CODEX_DRIVER,
+        providerInstanceId: codexInstanceId,
+        threadId: sourceThreadId,
+        cwd: "/tmp/project",
+        runtimeMode: "full-access",
+      });
+      routing.codex.forkThread.mockClear();
+      routing.codex.forkThread.mockImplementationOnce(() =>
+        Effect.fail(
+          new ProviderAdapterProcessError({
+            provider: "codex",
+            threadId: sourceThreadId,
+            detail: `thread ${String(sourceThreadId)} already has an active writer`,
+          }),
+        ),
+      );
+
+      const forkFiber = yield* Effect.forkChild(
+        provider.forkSession(sourceThreadId, {
+          provider: CODEX_DRIVER,
+          providerInstanceId: codexInstanceId,
+          threadId: targetThreadId,
+          cwd: "/tmp/project",
+          runtimeMode: "full-access",
+        }),
+      );
+      yield* Effect.yieldNow;
+      assert.equal(routing.codex.forkThread.mock.calls.length, 1);
+
+      yield* advanceTestClock(1_000);
+      const target = yield* Fiber.join(forkFiber);
+
+      assert.equal(target.threadId, targetThreadId);
+      assert.deepEqual(routing.codex.forkThread.mock.calls, [[sourceThreadId], [sourceThreadId]]);
       yield* provider.stopSession({ threadId: targetThreadId });
       yield* provider.stopSession({ threadId: sourceThreadId });
     }),

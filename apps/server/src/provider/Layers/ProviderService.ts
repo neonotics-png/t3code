@@ -59,6 +59,25 @@ import * as McpProviderSession from "../../mcp/McpProviderSession.ts";
 import * as McpSessionRegistry from "../../mcp/McpSessionRegistry.ts";
 const isModelSelection = Schema.is(ModelSelection);
 
+const FORK_SOURCE_POLL_INTERVAL = "250 millis";
+const ACTIVE_WRITER_ERROR_FRAGMENT = "already has an active writer";
+
+function isCodexForkActiveWriterError(error: ProviderAdapterError): boolean {
+  if (error.provider !== "codex") return false;
+
+  if (error._tag === "ProviderAdapterRequestError") {
+    return (
+      error.method === "thread/fork" &&
+      error.detail.toLowerCase().includes(ACTIVE_WRITER_ERROR_FRAGMENT)
+    );
+  }
+
+  return (
+    error._tag === "ProviderAdapterProcessError" &&
+    error.detail.toLowerCase().includes(ACTIVE_WRITER_ERROR_FRAGMENT)
+  );
+}
+
 /**
  * Hook for tests that want to override the canonical event logger pulled
  * from `ProviderEventLoggers`. Production wiring leaves this undefined and
@@ -704,7 +723,19 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
         "provider.source_thread_id": sourceThreadId,
         "provider.thread_id": input.threadId,
       });
-      const resumeCursor = yield* source.adapter.forkThread(sourceThreadId);
+      const forkWhenWriterIsAvailable = (): Effect.Effect<unknown, ProviderAdapterError> =>
+        source.adapter.forkThread!(sourceThreadId).pipe(
+          // Codex permits one writer per native conversation. A sidechat
+          // requested during the parent turn should wait for that writer,
+          // then fork the exact context instead of synthesizing a lossy prompt
+          // summary.
+          Effect.catchIf(isCodexForkActiveWriterError, () =>
+            Effect.sleep(FORK_SOURCE_POLL_INTERVAL).pipe(
+              Effect.andThen(Effect.suspend(forkWhenWriterIsAvailable)),
+            ),
+          ),
+        );
+      const resumeCursor = yield* forkWhenWriterIsAvailable();
       const session = yield* startSession(input.threadId, {
         ...input,
         resumeCursor,

@@ -32,6 +32,7 @@ const PROJECT_ID = ProjectId.make("project-1");
 const OTHER_PROJECT_ID = ProjectId.make("project-2");
 const THREAD_ID = ThreadId.make("thread-1");
 const OTHER_THREAD_ID = ThreadId.make("thread-2");
+const SIDE_CHAT_ID = ThreadId.make("side-chat-1");
 
 describe("scoped entity keys", () => {
   it("preserves an invalid project key as structured error data", () => {
@@ -197,6 +198,47 @@ function makeHarness() {
 }
 
 describe("environment entity projections", () => {
+  it("keeps side chats addressable for their panel but out of thread collections", () => {
+    const harness = makeHarness();
+    harness.registry.set(
+      harness.shellStateAtom,
+      AsyncResult.success(
+        shellState({
+          ...SNAPSHOT,
+          threads: [
+            ...SNAPSHOT.threads,
+            {
+              ...THREAD_SHELL,
+              id: SIDE_CHAT_ID,
+              sideChatParentThreadId: THREAD_ID,
+              title: "BTW: private question",
+            },
+          ],
+        }),
+      ),
+    );
+
+    const refs = harness.registry.get(
+      harness.threadShells.environmentThreadRefsAtom(ENVIRONMENT_ID),
+    );
+    const sideChat = harness.registry.get(
+      harness.threadShells.threadShellAtom({
+        environmentId: ENVIRONMENT_ID,
+        threadId: SIDE_CHAT_ID,
+      }),
+    );
+    const parentSideChats = harness.registry.get(
+      harness.threadShells.sideChatShellsForParentAtom({
+        environmentId: ENVIRONMENT_ID,
+        threadId: THREAD_ID,
+      }),
+    );
+
+    expect(refs.map((ref) => ref.threadId)).not.toContain(SIDE_CHAT_ID);
+    expect(sideChat?.sideChatParentThreadId).toBe(THREAD_ID);
+    expect(parentSideChats.map((thread) => thread.id)).toEqual([SIDE_CHAT_ID]);
+  });
+
   it("composes detail collections with authoritative shell workspace metadata", () => {
     const messages: OrchestrationThread["messages"] = [];
     const detail = {

@@ -41,6 +41,12 @@ const EMPTY_PROJECT_REFS_ATOM = Atom.make(EMPTY_PROJECT_REFS).pipe(
 const EMPTY_THREAD_REFS_ATOM = Atom.make(EMPTY_THREAD_REFS).pipe(
   Atom.withLabel("web-thread-refs:empty"),
 );
+const EMPTY_THREAD_SHELLS_ATOM = Atom.make<ReadonlyArray<EnvironmentThreadShell>>([]).pipe(
+  Atom.withLabel("web-thread-shells:empty"),
+);
+const EMPTY_THREAD_IDS_ATOM = Atom.make<ReadonlyArray<ThreadId>>([]).pipe(
+  Atom.withLabel("web-thread-ids:empty"),
+);
 const EMPTY_THREAD_SHELL_ATOM = Atom.make<EnvironmentThreadShell | null>(null).pipe(
   Atom.withLabel("web-thread-shell:empty"),
 );
@@ -108,6 +114,16 @@ export function useEnvironmentThreadRefs(
   );
 }
 
+export function useEnvironmentThreadIds(
+  environmentId: EnvironmentId | null,
+): ReadonlyArray<ThreadId> {
+  return useAtomValue(
+    environmentId === null
+      ? EMPTY_THREAD_IDS_ATOM
+      : environmentThreadShells.environmentThreadIdsAtom(environmentId),
+  );
+}
+
 export function useProjects(): ReadonlyArray<EnvironmentProject> {
   return useAtomValue(environmentProjects.projectsAtom);
 }
@@ -128,6 +144,16 @@ export function useThreadShellsForProjectRefs(
   refs: ReadonlyArray<ScopedProjectRef>,
 ): ReadonlyArray<EnvironmentThreadShell> {
   return useAtomValue(environmentThreadShells.threadShellsForProjectRefsAtom(refs));
+}
+
+export function useSideChatShells(
+  parentRef: ScopedThreadRef | null,
+): ReadonlyArray<EnvironmentThreadShell> {
+  return useAtomValue(
+    parentRef === null
+      ? EMPTY_THREAD_SHELLS_ATOM
+      : environmentThreadShells.sideChatShellsForParentAtom(parentRef),
+  );
 }
 
 export function useProject(ref: ScopedProjectRef | null): EnvironmentProject | null {

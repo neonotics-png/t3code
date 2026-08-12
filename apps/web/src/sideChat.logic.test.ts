@@ -24,7 +24,7 @@ describe("parseSideChatPrompt", () => {
 });
 
 describe("buildSideChatTitle", () => {
-  it("marks the child thread as a BTW conversation", () => {
+  it("builds a sidechat title", () => {
     expect(buildSideChatTitle("Explain the test failure")).toBe("BTW: Explain the test failure");
   });
 });

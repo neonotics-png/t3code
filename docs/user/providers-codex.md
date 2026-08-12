@@ -15,15 +15,19 @@ Common reasons to configure more than one account:
 
 On web and desktop, start a message with `/btw` or `/side` to ask a separate question without
 interrupting the current conversation. T3 Code forks the existing Codex conversation and opens the
-child in a persistent right-panel tab. The child has its own messages and work: you can send
+sidechat in a persistent right-panel tab. The sidechat has its own messages and work: you can send
 follow-ups, interrupt its current turn, and answer approval or user-input requests without affecting
-the parent.
+the parent. It stays attached to the parent and does not appear as a thread in the sidebar, search,
+or normal chat navigation.
 
-Use **Open thread** in the side panel when you want the child in the normal chat view. The parent
-and its other right-panel tabs remain intact, including open pull requests.
+Enter `/side` or `/btw` without a question to reopen the parent thread's most recent sidechat. Use
+the right-panel maximize control when you want more room without turning the sidechat into a normal
+thread.
 
 Side conversations require a Codex thread that already has a conversation to fork. The initial
-`/btw` or `/side` message and follow-ups in the side panel are text-only.
+`/btw` or `/side` message and follow-ups in the side panel are text-only. If the parent is currently
+writing a response, the sidechat waits for that turn to finish before forking the exact Codex
+context.
 
 ## I Only Use One Codex Account
 

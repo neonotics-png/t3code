@@ -238,8 +238,10 @@ import { vcsEnvironment } from "../state/vcs";
 import { useEnvironments, usePrimaryEnvironment } from "../state/environments";
 import {
   useAllEnvironmentShellsBootstrapped,
+  useEnvironmentThreadIds,
   useProject,
   useProjects,
+  useSideChatShells,
   useThread,
   useThreadRefs,
   useThreadShell,
@@ -1429,6 +1431,7 @@ function ChatViewContent(props: ChatViewProps) {
   const storeSetActiveTerminal = useTerminalUiStateStore((s) => s.setActiveTerminal);
   const storeCloseTerminal = useTerminalUiStateStore((s) => s.closeTerminal);
   const serverThreadRefs = useThreadRefs();
+  const environmentThreadIds = useEnvironmentThreadIds(environmentId);
   const allEnvironmentShellsBootstrapped = useAllEnvironmentShellsBootstrapped();
   const serverThreadKeys = useMemo(() => serverThreadRefs.map(scopedThreadKey), [serverThreadRefs]);
   const draftThreadsByThreadKey = useComposerDraftStore((store) => store.draftThreadsByThreadKey);
@@ -1583,15 +1586,8 @@ function ChatViewContent(props: ChatViewProps) {
     [activeThreadEnvironmentId, activeThreadId],
   );
   const activeThreadKey = activeThreadRef ? scopedThreadKey(activeThreadRef) : null;
-  const activeEnvironmentThreadIds = useMemo(
-    () =>
-      activeThreadRef === null
-        ? []
-        : serverThreadRefs.flatMap((threadRef) =>
-            threadRef.environmentId === activeThreadRef.environmentId ? [threadRef.threadId] : [],
-          ),
-    [activeThreadRef, serverThreadRefs],
-  );
+  const activeSideChats = useSideChatShells(activeThreadRef);
+  const activeEnvironmentThreadIds = activeThreadRef === null ? [] : environmentThreadIds;
   const [timelineAnchor, setTimelineAnchor] = useState<{
     readonly threadKey: string | null;
     readonly messageId: MessageId | null;
@@ -4983,11 +4979,23 @@ function ChatViewContent(props: ChatViewProps) {
     });
     if (sideChatRequested) {
       if (!sideChatPrompt) {
+        const latestSideChat = activeSideChats
+          .toSorted((left, right) => left.createdAt.localeCompare(right.createdAt))
+          .at(-1);
+        if (latestSideChat && activeThreadRef) {
+          promptRef.current = "";
+          clearComposerDraftContent(composerDraftTarget);
+          composerRef.current?.resetCursorState();
+          useRightPanelStore
+            .getState()
+            .openSideChat(activeThreadRef, latestSideChat.id, latestSideChat.title);
+          return;
+        }
         toastManager.add(
           stackedThreadToast({
             type: "info",
-            title: "Add a side-chat question",
-            description: "Type your question after /btw or /side.",
+            title: "No side chats yet",
+            description: "Type a question after /btw or /side to start one.",
           }),
         );
         return;
@@ -5063,6 +5071,7 @@ function ChatViewContent(props: ChatViewProps) {
           bootstrap: {
             createThread: {
               projectId: activeProject.id,
+              sideChatParentThreadId: activeThread.id,
               title: sideTitle,
               modelSelection: sideModelSelection,
               runtimeMode: activeThread.runtimeMode,
@@ -6159,15 +6168,6 @@ function ChatViewContent(props: ChatViewProps) {
         environmentId={activeThreadRef.environmentId}
         threadId={activeRightPanelSurface.threadId}
         cwd={gitCwd ?? activeWorkspaceRoot ?? undefined}
-        onOpenThread={() => {
-          void navigate({
-            to: "/$environmentId/$threadId",
-            params: {
-              environmentId: activeThreadRef.environmentId,
-              threadId: activeRightPanelSurface.threadId,
-            },
-          });
-        }}
       />
     ) : activeRightPanelSurface?.kind === "preview" ? (
       <Suspense fallback={null}>

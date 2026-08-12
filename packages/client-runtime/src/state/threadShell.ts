@@ -22,12 +22,19 @@ import {
 } from "./entities.ts";
 
 const EMPTY_THREADS: ReadonlyArray<OrchestrationThreadShell> = Object.freeze([]);
+const EMPTY_THREAD_IDS: ReadonlyArray<ThreadId> = Object.freeze([]);
 const EMPTY_SCOPED_THREAD_REFS: ReadonlyArray<ScopedThreadRef> = Object.freeze([]);
 const EMPTY_THREAD_INDEX: ReadonlyMap<ThreadId, OrchestrationThreadShell> = new Map();
 const EMPTY_THREAD_REFS_BY_PROJECT: ReadonlyMap<
   ProjectId,
   ReadonlyArray<ScopedThreadRef>
 > = new Map();
+
+/** Side chats stay addressable by id for their parent panel, but are not part
+ * of the application's navigable thread collections. */
+export function isSideChatShell(thread: OrchestrationThreadShell): boolean {
+  return thread.sideChatParentThreadId != null;
+}
 
 export function createEnvironmentThreadShellAtoms(input: {
   readonly catalogValueAtom: Atom.Atom<EnvironmentCatalogState>;
@@ -52,13 +59,19 @@ export function createEnvironmentThreadShellAtoms(input: {
     }).pipe(Atom.withLabel(`environment-thread-index:${environmentId}`)),
   );
 
+  const environmentThreadIdsAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get): ReadonlyArray<ThreadId> => {
+      const threads = get(environmentThreadsAtom(environmentId));
+      return threads.length === 0 ? EMPTY_THREAD_IDS : threads.map((thread) => thread.id);
+    }).pipe(Atom.withLabel(`environment-thread-ids:${environmentId}`)),
+  );
+
   const environmentThreadRefsAtom = Atom.family((environmentId: EnvironmentId) => {
     let previous: ReadonlyArray<ScopedThreadRef> = [];
     return Atom.make((get) => {
-      const next = get(environmentThreadsAtom(environmentId)).map((thread) => ({
-        environmentId,
-        threadId: thread.id,
-      }));
+      const next = get(environmentThreadsAtom(environmentId)).flatMap((thread) =>
+        isSideChatShell(thread) ? [] : [{ environmentId, threadId: thread.id }],
+      );
       if (threadRefsEqual(previous, next)) {
         return previous;
       }
@@ -75,6 +88,9 @@ export function createEnvironmentThreadShellAtoms(input: {
     return Atom.make((get) => {
       const grouped = new Map<ProjectId, ScopedThreadRef[]>();
       for (const thread of get(environmentThreadsAtom(environmentId))) {
+        if (isSideChatShell(thread)) {
+          continue;
+        }
         const refs = grouped.get(thread.projectId);
         const ref = { environmentId, threadId: thread.id };
         if (refs === undefined) {
@@ -146,6 +162,23 @@ export function createEnvironmentThreadShellAtoms(input: {
     }).pipe(Atom.withLabel(`environment-thread-shells-for-projects:${key}`));
   });
 
+  const sideChatShellsForParentAtomFamily = Atom.family((key: string) => {
+    const parentRef = parseThreadKey(key);
+    let previous: ReadonlyArray<EnvironmentThreadShell> = [];
+    return Atom.make((get) => {
+      const next = get(environmentThreadsAtom(parentRef.environmentId)).flatMap((thread) =>
+        thread.sideChatParentThreadId === parentRef.threadId
+          ? [scopeThreadShell(parentRef.environmentId, thread)]
+          : [],
+      );
+      if (arrayElementsEqual(previous, next)) {
+        return previous;
+      }
+      previous = next;
+      return previous;
+    }).pipe(Atom.withLabel(`environment-side-chats-for-parent:${key}`));
+  });
+
   let previousThreadRefs: ReadonlyArray<ScopedThreadRef> = [];
   const threadRefsAtom = Atom.make((get) => {
     const refs: ScopedThreadRef[] = [];
@@ -175,12 +208,15 @@ export function createEnvironmentThreadShellAtoms(input: {
   return {
     environmentThreadsAtom,
     environmentThreadIndexAtom,
+    environmentThreadIdsAtom,
     environmentThreadRefsAtom,
     environmentThreadRefsByProjectAtom,
     threadRefsAtom,
     threadShellsAtom,
     threadShellsForProjectRefsAtom: (refs: ReadonlyArray<ScopedProjectRef>) =>
       threadShellsForProjectRefsAtomFamily(projectRefCollectionKey(refs)),
+    sideChatShellsForParentAtom: (ref: ScopedThreadRef) =>
+      sideChatShellsForParentAtomFamily(threadKey(ref)),
     threadShellAtom: (ref: ScopedThreadRef) => threadShellAtomFamily(threadKey(ref)),
   };
 }
