@@ -324,4 +324,37 @@ it.layer(NodeServices.layer)("decider deletion flows", (it) => {
       expect(repeated).toEqual([]);
     }),
   );
+
+  it.effect("rejects session binding after thread deletion", () =>
+    Effect.gen(function* () {
+      const baseReadModel = yield* seedReadModel;
+      const thread = baseReadModel.threads[0]!;
+      const error = yield* Effect.flip(
+        decideOrchestrationCommand({
+          command: {
+            type: "thread.session.set",
+            commandId: asCommandId("cmd-bind-deleted-thread"),
+            threadId: thread.id,
+            session: {
+              threadId: thread.id,
+              status: "starting",
+              providerName: "codex",
+              providerInstanceId: ProviderInstanceId.make("codex"),
+              runtimeMode: "approval-required",
+              activeTurnId: null,
+              lastError: null,
+              updatedAt: thread.createdAt,
+            },
+            createdAt: thread.createdAt,
+          },
+          readModel: {
+            ...baseReadModel,
+            threads: [{ ...thread, deletedAt: thread.createdAt }, baseReadModel.threads[1]!],
+          },
+        }),
+      );
+
+      expect(error.message).toContain("cannot bind a provider session");
+    }),
+  );
 });

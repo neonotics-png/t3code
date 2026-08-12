@@ -339,6 +339,7 @@ const make = Effect.gen(function* () {
     timeToLive: HANDLED_TURN_START_KEY_TTL,
     lookup: () => Effect.succeed(true),
   });
+  const threadLifecycleGuard = yield* Semaphore.make(1);
 
   const hasHandledTurnStartRecently = (key: string) =>
     Cache.getOption(handledTurnStartKeys, key).pipe(
@@ -680,22 +681,34 @@ const make = Effect.gen(function* () {
         });
       });
 
-    const rejectSessionIfThreadWasDeleted = Effect.fnUntraced(function* (
+    const bindSessionIfThreadActive = Effect.fnUntraced(function* (
       session: ProviderSession,
     ) {
-      const [deletedRecently, activeThread] = yield* Effect.all([
-        Cache.getOption(deletedThreadKeys, threadId),
-        resolveThread(threadId),
-      ]);
-      if (Option.isNone(deletedRecently) && activeThread !== undefined) {
-        return;
-      }
-      yield* providerService.stopSession({ threadId }).pipe(Effect.ignoreCause({ log: true }));
-      return yield* new ProviderAdapterRequestError({
-        provider: providerErrorLabel(session.provider),
-        method: "thread.turn.start",
-        detail: `Thread '${threadId}' was deleted while its provider session was starting.`,
-      });
+      yield* threadLifecycleGuard.withPermits(1)(
+        Effect.gen(function* () {
+          const [deletedRecently, activeThread] = yield* Effect.all([
+            Cache.getOption(deletedThreadKeys, threadId),
+            resolveThread(threadId),
+          ]);
+          if (Option.isNone(deletedRecently) && activeThread?.deletedAt === null) {
+            yield* bindSessionToThread(session).pipe(
+              Effect.catchCause((cause) =>
+                providerService.stopSession({ threadId }).pipe(
+                  Effect.ignoreCause({ log: true }),
+                  Effect.andThen(Effect.failCause(cause)),
+                ),
+              ),
+            );
+            return;
+          }
+          yield* providerService.stopSession({ threadId }).pipe(Effect.ignoreCause({ log: true }));
+          return yield* new ProviderAdapterRequestError({
+            provider: providerErrorLabel(session.provider),
+            method: "thread.turn.start",
+            detail: `Thread '${threadId}' was deleted while its provider session was starting.`,
+          });
+        }),
+      );
     });
 
     const existingSessionThreadId =
@@ -726,8 +739,7 @@ const make = Effect.gen(function* () {
         !shouldRestartForModelSelectionChange
       ) {
         if (pendingForkFromThreadId !== undefined && activeSession !== undefined) {
-          yield* rejectSessionIfThreadWasDeleted(activeSession);
-          yield* bindSessionToThread(activeSession);
+          yield* bindSessionIfThreadActive(activeSession);
         }
         return existingSessionThreadId;
       }
@@ -765,8 +777,7 @@ const make = Effect.gen(function* () {
         runtimeMode: restartedSession.runtimeMode,
         cwd: restartedSession.cwd,
       });
-      yield* rejectSessionIfThreadWasDeleted(restartedSession);
-      yield* bindSessionToThread(restartedSession);
+      yield* bindSessionIfThreadActive(restartedSession);
       return restartedSession.threadId;
     }
 
@@ -780,8 +791,7 @@ const make = Effect.gen(function* () {
           runtimeMode: desiredRuntimeMode,
         })
       : yield* startProviderSession(undefined);
-    yield* rejectSessionIfThreadWasDeleted(startedSession);
-    yield* bindSessionToThread(startedSession);
+    yield* bindSessionIfThreadActive(startedSession);
     return startedSession.threadId;
   });
 
@@ -1503,7 +1513,9 @@ const make = Effect.gen(function* () {
         yield* processSessionStopRequested(event);
         return;
       case "thread.deleted":
-        yield* Cache.set(deletedThreadKeys, event.payload.threadId, true);
+        yield* threadLifecycleGuard.withPermits(1)(
+          Cache.set(deletedThreadKeys, event.payload.threadId, true),
+        );
         return;
     }
   });

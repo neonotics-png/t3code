@@ -880,6 +880,22 @@ describe("ProviderCommandReactor", () => {
     expect(harness.runtimeSessions.some((session) => session.threadId === sideChatThreadId)).toBe(
       false,
     );
+    const events = await harness.runEffect(
+      Stream.runCollect(harness.engine.readEvents(0)).pipe(Effect.map(Array.from)),
+    );
+    const deletionSequence = events.find(
+      (event) =>
+        event.type === "thread.deleted" && event.payload.threadId === sideChatThreadId,
+    )?.sequence;
+    expect(deletionSequence).toBeDefined();
+    expect(
+      events.some(
+        (event) =>
+          event.type === "thread.session-set" &&
+          event.payload.threadId === sideChatThreadId &&
+          event.sequence > (deletionSequence ?? 0),
+      ),
+    ).toBe(false);
   });
 
   it("retries a failed side-chat startup through the original native fork", async () => {
