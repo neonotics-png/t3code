@@ -14,10 +14,7 @@ import {
   resolveDesktopStateDir,
   type JoinPath,
 } from "./DesktopStatePaths.ts";
-import {
-  resolveDesktopLinuxWmClass,
-  type DesktopBuildVariant,
-} from "./DesktopBuildVariant.ts";
+import { resolveDesktopLinuxWmClass, type DesktopBuildVariant } from "./DesktopBuildVariant.ts";
 
 interface EarlyDesktopSettingsInput {
   readonly env: NodeJS.ProcessEnv;

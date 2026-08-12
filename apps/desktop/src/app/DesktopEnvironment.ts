@@ -13,10 +13,7 @@ import * as Path from "effect/Path";
 
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopConfig from "./DesktopConfig.ts";
-import {
-  resolveDesktopLinuxWmClass,
-  type DesktopBuildVariant,
-} from "./DesktopBuildVariant.ts";
+import { resolveDesktopLinuxWmClass, type DesktopBuildVariant } from "./DesktopBuildVariant.ts";
 import { resolveDesktopBaseDir, resolveDesktopStateDir } from "./DesktopStatePaths.ts";
 import { isNightlyDesktopVersion } from "../updates/updateChannels.ts";
 

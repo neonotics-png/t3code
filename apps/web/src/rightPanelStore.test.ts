@@ -235,6 +235,33 @@ describe("rightPanelStore", () => {
     });
   });
 
+  it("keeps pull-request tabs intact when a side chat opens", () => {
+    const pullRequest = {
+      projectId: "project-a",
+      repository: "pingdotgg/t3code",
+      number: 4909,
+    };
+    const childThreadId = ThreadId.make("thread-side-chat");
+    useRightPanelStore.getState().openPullRequest(refA, pullRequest);
+    useRightPanelStore.getState().openSideChat(refA, childThreadId, "BTW: explain this");
+
+    const state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    expect(state.surfaces).toEqual([
+      {
+        id: pullRequestSurfaceId(pullRequest),
+        kind: "pull-request",
+        ...pullRequest,
+      },
+      {
+        id: "side-chat:thread-side-chat",
+        kind: "side-chat",
+        threadId: childThreadId,
+        title: "BTW: explain this",
+      },
+    ]);
+    expect(state.activeSurfaceId).toBe("side-chat:thread-side-chat");
+  });
+
   it("removes side chats whose child threads are no longer active", () => {
     const activeChildId = ThreadId.make("thread-side-chat-active");
     const removedChildId = ThreadId.make("thread-side-chat-removed");

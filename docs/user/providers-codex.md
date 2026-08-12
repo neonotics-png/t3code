@@ -1,14 +1,29 @@
 # Codex
 
-This guide is for people who want to use more than one Codex account in T3 Code. For Claude, see
-[Claude](./providers-claude.md). For first-time setup, see [Install T3 Code](./install.md).
+This guide covers Codex-specific features and using more than one Codex account in T3 Code. For
+Claude, see [Claude](./providers-claude.md). For first-time setup, see
+[Install T3 Code](./install.md).
 
-Common reasons:
+Common reasons to configure more than one account:
 
 - use a work account for work projects
 - use a personal account for personal projects
 - switch to another account when one account hits limits
 - keep one shared Codex history instead of maintaining two separate Codex setups
+
+## Side conversations
+
+On web and desktop, start a message with `/btw` or `/side` to ask a separate question without
+interrupting the current conversation. T3 Code forks the existing Codex conversation and opens the
+child in a persistent right-panel tab. The child has its own messages and work: you can send
+follow-ups, interrupt its current turn, and answer approval or user-input requests without affecting
+the parent.
+
+Use **Open thread** in the side panel when you want the child in the normal chat view. The parent
+and its other right-panel tabs remain intact, including open pull requests.
+
+Side conversations require a Codex thread that already has a conversation to fork. The initial
+`/btw` or `/side` message and follow-ups in the side panel are text-only.
 
 ## I Only Use One Codex Account
 

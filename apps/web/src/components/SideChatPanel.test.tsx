@@ -151,13 +151,13 @@ function activity(kind: string, payload: Record<string, unknown>) {
   };
 }
 
-function renderPanel(): ReactElement {
+function renderPanel(onOpenThread = vi.fn()): ReactElement {
   hooks.beginRender();
   return SideChatPanel({
     environmentId: EnvironmentId.make("environment-1"),
     threadId: ThreadId.make("side-child-1"),
     cwd: undefined,
-    onOpenThread: vi.fn(),
+    onOpenThread,
   });
 }
 
@@ -176,6 +176,27 @@ describe("SideChatPanel provider requests", () => {
     testState.respondToApproval.mockResolvedValue(AsyncResult.success({}));
     testState.respondToUserInput.mockResolvedValue(AsyncResult.success({}));
     testState.interruptTurn.mockResolvedValue(AsyncResult.success({}));
+  });
+
+  it("opens the child as a normal thread from the persistent panel", () => {
+    testState.thread = {
+      messages: [],
+      activities: [],
+      session: { status: "ready" },
+    };
+    const onOpenThread = vi.fn();
+
+    const openThread = findElementWhere<React.ComponentProps<typeof Button>>(
+      renderPanel(onOpenThread),
+      Button,
+      (props) =>
+        props.children === "Open thread" ||
+        (Array.isArray(props.children) && props.children.includes("Open thread")),
+    );
+    expect(openThread).not.toBeNull();
+    openThread?.props.onClick?.({} as never);
+
+    expect(onOpenThread).toHaveBeenCalledOnce();
   });
 
   it("interrupts the running child turn without leaving the panel", async () => {

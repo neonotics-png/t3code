@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 
-import * as NodeFs from "node:fs/promises";
+import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
-import * as NodeUrl from "node:url";
+import * as NodeURL from "node:url";
 
 import {
   resolveDesktopBuildVariant,
@@ -22,13 +22,13 @@ export async function writeDesktopBuildVariantStamp(input?: {
   const variant = resolveDesktopBuildVariant(input?.variant ?? process.env.T3CODE_DESKTOP_VARIANT);
   const outputDirectory =
     input?.outputDirectory ??
-    NodeUrl.fileURLToPath(new URL("../apps/desktop/dist-electron", import.meta.url));
+    NodeURL.fileURLToPath(new URL("../apps/desktop/dist-electron", import.meta.url));
   const stampPath = NodePath.join(outputDirectory, DESKTOP_BUILD_VARIANT_STAMP_FILE);
-  await NodeFs.writeFile(stampPath, encodeDesktopBuildVariantStamp(variant), "utf8");
+  await NodeFSP.writeFile(stampPath, encodeDesktopBuildVariantStamp(variant), "utf8");
   return { stampPath, variant };
 }
 
 const entryPath = process.argv[1];
-if (entryPath && import.meta.url === NodeUrl.pathToFileURL(entryPath).href) {
+if (entryPath && import.meta.url === NodeURL.pathToFileURL(entryPath).href) {
   await writeDesktopBuildVariantStamp();
 }
