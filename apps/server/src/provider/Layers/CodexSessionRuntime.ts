@@ -494,6 +494,31 @@ export const openCodexThread = (input: {
     );
 };
 
+type CodexThreadForkMethod = "thread/fork" | "thread/unsubscribe";
+
+interface CodexThreadForkClient {
+  readonly request: <M extends CodexThreadForkMethod>(
+    method: M,
+    payload: CodexRpc.ClientRequestParamsByMethod[M],
+  ) => Effect.Effect<CodexRpc.ClientRequestResponsesByMethod[M], CodexErrors.CodexAppServerError>;
+}
+
+export const forkCodexThread = (input: {
+  readonly client: CodexThreadForkClient;
+  readonly sourceThreadId: string;
+}): Effect.Effect<CodexResumeCursor, CodexErrors.CodexAppServerError> =>
+  Effect.gen(function* () {
+    const response = yield* input.client.request("thread/fork", {
+      threadId: input.sourceThreadId,
+    });
+    // thread/fork subscribes this app-server process to the new native thread.
+    // Release that writer before the independent sidechat runtime resumes it.
+    yield* input.client.request("thread/unsubscribe", {
+      threadId: response.thread.id,
+    });
+    return { threadId: response.thread.id };
+  });
+
 function readNotificationThreadId(notification: CodexServerNotification): string | undefined {
   switch (notification.method) {
     case "thread/started":
@@ -1802,10 +1827,10 @@ export const makeCodexSessionRuntime = (
         }),
       forkThread: Effect.gen(function* () {
         const providerThreadId = yield* readProviderThreadId;
-        const response = yield* client.request("thread/fork", {
-          threadId: providerThreadId,
+        return yield* forkCodexThread({
+          client,
+          sourceThreadId: providerThreadId,
         });
-        return { threadId: response.thread.id } satisfies CodexResumeCursor;
       }),
       interruptTurn: (turnId) =>
         Effect.gen(function* () {

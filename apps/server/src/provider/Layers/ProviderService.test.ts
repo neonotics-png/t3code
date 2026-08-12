@@ -957,6 +957,44 @@ routing.layer("ProviderServiceLive routing", (it) => {
     }),
   );
 
+  it.effect("forks a running parent when its native context is available", () =>
+    Effect.gen(function* () {
+      const provider = yield* ProviderService.ProviderService;
+      const sourceThreadId = asThreadId("thread-fork-running-source");
+      const targetThreadId = asThreadId("thread-fork-running-target");
+
+      yield* provider.startSession(sourceThreadId, {
+        provider: CODEX_DRIVER,
+        providerInstanceId: codexInstanceId,
+        threadId: sourceThreadId,
+        cwd: "/tmp/project",
+        runtimeMode: "full-access",
+      });
+      routing.codex.updateSession(sourceThreadId, (session) => ({
+        ...session,
+        status: "running",
+      }));
+      routing.codex.forkThread.mockClear();
+      const target = yield* provider.forkSession(sourceThreadId, {
+        provider: CODEX_DRIVER,
+        providerInstanceId: codexInstanceId,
+        threadId: targetThreadId,
+        cwd: "/tmp/project",
+        runtimeMode: "full-access",
+      });
+
+      assert.equal(target.threadId, targetThreadId);
+      assert.deepEqual(routing.codex.forkThread.mock.calls, [[sourceThreadId]]);
+      const sessions = yield* provider.listSessions();
+      assert.equal(
+        sessions.find((session) => session.threadId === sourceThreadId)?.status,
+        "running",
+      );
+      yield* provider.stopSession({ threadId: targetThreadId });
+      yield* provider.stopSession({ threadId: sourceThreadId });
+    }),
+  );
+
   it.effect("routes provider operations and rollback conversation", () =>
     Effect.gen(function* () {
       const provider = yield* ProviderService.ProviderService;

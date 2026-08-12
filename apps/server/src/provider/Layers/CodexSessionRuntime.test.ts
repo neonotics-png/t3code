@@ -16,6 +16,7 @@ import {
 import { codexSessionAppServerArgs } from "./codexLaunchArgs.ts";
 import {
   buildTurnStartParams,
+  forkCodexThread,
   hasConfiguredMcpServer,
   isRecoverableThreadResumeError,
   openCodexThread,
@@ -390,6 +391,39 @@ describe("isRecoverableThreadResumeError", () => {
       false,
     );
   });
+});
+
+describe("forkCodexThread", () => {
+  it.effect("releases the fork writer before returning its resume cursor", () =>
+    Effect.gen(function* () {
+      const calls: Array<{ method: "thread/fork" | "thread/unsubscribe"; payload: unknown }> = [];
+      const forked = makeThreadOpenResponse(
+        "forked-native-thread",
+      ) as CodexRpc.ClientRequestResponsesByMethod["thread/fork"];
+      const client = {
+        request: <M extends "thread/fork" | "thread/unsubscribe">(
+          method: M,
+          payload: CodexRpc.ClientRequestParamsByMethod[M],
+        ) => {
+          calls.push({ method, payload });
+          return Effect.succeed(
+            (method === "thread/fork" ? forked : {}) as CodexRpc.ClientRequestResponsesByMethod[M],
+          );
+        },
+      };
+
+      const cursor = yield* forkCodexThread({
+        client,
+        sourceThreadId: "parent-native-thread",
+      });
+
+      NodeAssert.deepEqual(cursor, { threadId: "forked-native-thread" });
+      NodeAssert.deepEqual(calls, [
+        { method: "thread/fork", payload: { threadId: "parent-native-thread" } },
+        { method: "thread/unsubscribe", payload: { threadId: "forked-native-thread" } },
+      ]);
+    }),
+  );
 });
 
 describe("openCodexThread", () => {
