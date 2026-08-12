@@ -221,6 +221,9 @@ describe("environment entity projections", () => {
     const refs = harness.registry.get(
       harness.threadShells.environmentThreadRefsAtom(ENVIRONMENT_ID),
     );
+    const navigableShells = harness.registry.get(
+      harness.threadShells.navigableThreadShellsAtom,
+    );
     const sideChat = harness.registry.get(
       harness.threadShells.threadShellAtom({
         environmentId: ENVIRONMENT_ID,
@@ -235,6 +238,7 @@ describe("environment entity projections", () => {
     );
 
     expect(refs.map((ref) => ref.threadId)).not.toContain(SIDE_CHAT_ID);
+    expect(navigableShells.map((thread) => thread.id)).toEqual([THREAD_ID, OTHER_THREAD_ID]);
     expect(sideChat?.sideChatParentThreadId).toBe(THREAD_ID);
     expect(parentSideChats.map((thread) => thread.id)).toEqual([SIDE_CHAT_ID]);
   });

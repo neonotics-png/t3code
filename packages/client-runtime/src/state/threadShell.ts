@@ -193,7 +193,7 @@ export function createEnvironmentThreadShellAtoms(input: {
   }).pipe(Atom.withLabel("environment-thread-refs"));
 
   let previousThreadShells: ReadonlyArray<EnvironmentThreadShell> = [];
-  const threadShellsAtom = Atom.make((get) => {
+  const navigableThreadShellsAtom = Atom.make((get) => {
     const next = get(threadRefsAtom).flatMap((ref) => {
       const thread = get(threadShellAtomFamily(threadKey(ref)));
       return thread === null ? [] : [thread];
@@ -212,7 +212,8 @@ export function createEnvironmentThreadShellAtoms(input: {
     environmentThreadRefsAtom,
     environmentThreadRefsByProjectAtom,
     threadRefsAtom,
-    threadShellsAtom,
+    navigableThreadShellsAtom,
+    threadShellsAtom: navigableThreadShellsAtom,
     threadShellsForProjectRefsAtom: (refs: ReadonlyArray<ScopedProjectRef>) =>
       threadShellsForProjectRefsAtomFamily(projectRefCollectionKey(refs)),
     sideChatShellsForParentAtom: (ref: ScopedThreadRef) =>

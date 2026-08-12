@@ -133,7 +133,7 @@ export function useServerConfigs(): ReadonlyMap<EnvironmentId, ServerConfig> {
 }
 
 export function useThreadShells(): ReadonlyArray<EnvironmentThreadShell> {
-  return useAtomValue(environmentThreadShells.threadShellsAtom);
+  return useAtomValue(environmentThreadShells.navigableThreadShellsAtom);
 }
 
 export function useAllEnvironmentShellsBootstrapped(): boolean {
@@ -309,7 +309,7 @@ export function readThreadRefs(): ReadonlyArray<ScopedThreadRef> {
 }
 
 export function readThreadShells(): ReadonlyArray<EnvironmentThreadShell> {
-  return appAtomRegistry.get(environmentThreadShells.threadShellsAtom);
+  return appAtomRegistry.get(environmentThreadShells.navigableThreadShellsAtom);
 }
 
 export function findThreadRef(threadId: ThreadId): ScopedThreadRef | null {

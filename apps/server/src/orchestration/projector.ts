@@ -324,6 +324,24 @@ export function projectEvent(
         };
       });
 
+    case "thread.turn-start-requested": {
+      const thread = nextBase.threads.find((entry) => entry.id === event.payload.threadId);
+      if (
+        thread === undefined ||
+        thread.sideChatParentThreadId != null ||
+        event.payload.forkFromThreadId === undefined ||
+        thread.messages.filter((message) => message.role === "user").length !== 1
+      ) {
+        return Effect.succeed(nextBase);
+      }
+      return Effect.succeed({
+        ...nextBase,
+        threads: updateThread(nextBase.threads, thread.id, {
+          sideChatParentThreadId: event.payload.forkFromThreadId,
+        }),
+      });
+    }
+
     case "thread.deleted":
       return decodeForEvent(ThreadDeletedPayload, event.payload, event.type, "payload").pipe(
         Effect.map((payload) => ({

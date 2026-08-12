@@ -30,7 +30,7 @@ export function useProjects(): ReadonlyArray<EnvironmentProject> {
 }
 
 export function useThreadShells(): ReadonlyArray<EnvironmentThreadShell> {
-  return useAtomValue(environmentThreadShells.threadShellsAtom);
+  return useAtomValue(environmentThreadShells.navigableThreadShellsAtom);
 }
 
 export function useProject(ref: ScopedProjectRef | null): EnvironmentProject | null {

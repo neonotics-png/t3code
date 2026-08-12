@@ -370,7 +370,7 @@ export function useThreadOutboxDrain(): void {
           return true;
         }
         const freshThread = findThread(
-          appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
+          appAtomRegistry.get(environmentThreadShells.navigableThreadShellsAtom),
           nextQueuedMessage,
         );
         const freshThreadBusy =

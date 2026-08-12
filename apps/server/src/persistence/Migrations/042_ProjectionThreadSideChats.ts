@@ -25,18 +25,21 @@ export default Effect.gen(function* () {
       FROM orchestration_events AS events
       WHERE events.stream_id = projection_threads.thread_id
         AND events.event_type = 'thread.turn-start-requested'
-        AND json_extract(events.payload_json, '$.forkFromThreadId') IS NOT NULL
       ORDER BY events.sequence ASC
       LIMIT 1
     )
     WHERE side_chat_parent_thread_id IS NULL
-      AND EXISTS (
-        SELECT 1
-        FROM orchestration_events AS events
-        WHERE events.stream_id = projection_threads.thread_id
-          AND events.event_type = 'thread.turn-start-requested'
-          AND json_extract(events.payload_json, '$.forkFromThreadId') IS NOT NULL
-      )
+      AND json_extract(
+        (
+          SELECT events.payload_json
+          FROM orchestration_events AS events
+          WHERE events.stream_id = projection_threads.thread_id
+            AND events.event_type = 'thread.turn-start-requested'
+          ORDER BY events.sequence ASC
+          LIMIT 1
+        ),
+        '$.forkFromThreadId'
+      ) IS NOT NULL
   `;
 
   yield* sql`

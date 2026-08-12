@@ -239,6 +239,173 @@ it.layer(BaseTestLayer)("OrchestrationProjectionPipeline", (it) => {
       assert.deepEqual(unsettledRows, [{ settledOverride: "active", settledAt: null }]);
     }),
   );
+
+  it.effect("restores a legacy side-chat parent when rebuilding projections", () =>
+    Effect.gen(function* () {
+      const projectionPipeline = yield* OrchestrationProjectionPipeline;
+      const eventStore = yield* OrchestrationEventStore;
+      const sql = yield* SqlClient.SqlClient;
+      const now = "2026-01-01T00:00:00.000Z";
+      const projectId = ProjectId.make("project-side-chat-replay");
+      const parentThreadId = ThreadId.make("thread-side-chat-parent-replay");
+      const sideChatThreadId = ThreadId.make("thread-side-chat-replay");
+
+      yield* eventStore.append({
+        type: "project.created",
+        eventId: EventId.make("evt-side-chat-project-replay"),
+        aggregateKind: "project",
+        aggregateId: projectId,
+        occurredAt: now,
+        commandId: CommandId.make("cmd-side-chat-project-replay"),
+        causationEventId: null,
+        correlationId: CommandId.make("cmd-side-chat-project-replay"),
+        metadata: {},
+        payload: {
+          projectId,
+          title: "Side Chat Replay",
+          workspaceRoot: "/tmp/side-chat-replay",
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      for (const [index, threadId] of [parentThreadId, sideChatThreadId].entries()) {
+        yield* eventStore.append({
+          type: "thread.created",
+          eventId: EventId.make(`evt-side-chat-thread-replay-${index}`),
+          aggregateKind: "thread",
+          aggregateId: threadId,
+          occurredAt: now,
+          commandId: CommandId.make(`cmd-side-chat-thread-replay-${index}`),
+          causationEventId: null,
+          correlationId: CommandId.make(`cmd-side-chat-thread-replay-${index}`),
+          metadata: {},
+          payload: {
+            threadId,
+            projectId,
+            title: index === 0 ? "Parent" : "BTW: legacy",
+            modelSelection: {
+              instanceId: ProviderInstanceId.make("codex"),
+              model: "gpt-5-codex",
+            },
+            runtimeMode: "full-access",
+            branch: null,
+            worktreePath: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+        });
+      }
+      yield* eventStore.append({
+        type: "thread.message-sent",
+        eventId: EventId.make("evt-side-chat-message-replay"),
+        aggregateKind: "thread",
+        aggregateId: sideChatThreadId,
+        occurredAt: now,
+        commandId: CommandId.make("cmd-side-chat-message-replay"),
+        causationEventId: null,
+        correlationId: CommandId.make("cmd-side-chat-message-replay"),
+        metadata: {},
+        payload: {
+          threadId: sideChatThreadId,
+          messageId: MessageId.make("message-side-chat-replay"),
+          role: "user",
+          text: "legacy side question",
+          turnId: null,
+          streaming: false,
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      yield* eventStore.append({
+        type: "thread.turn-start-requested",
+        eventId: EventId.make("evt-side-chat-turn-replay"),
+        aggregateKind: "thread",
+        aggregateId: sideChatThreadId,
+        occurredAt: now,
+        commandId: CommandId.make("cmd-side-chat-turn-replay"),
+        causationEventId: null,
+        correlationId: CommandId.make("cmd-side-chat-turn-replay"),
+        metadata: {},
+        payload: {
+          threadId: sideChatThreadId,
+          messageId: MessageId.make("message-side-chat-replay"),
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          forkFromThreadId: parentThreadId,
+          createdAt: now,
+        },
+      });
+      for (const index of [1, 2]) {
+        yield* eventStore.append({
+          type: "thread.message-sent",
+          eventId: EventId.make(`evt-parent-message-replay-${index}`),
+          aggregateKind: "thread",
+          aggregateId: parentThreadId,
+          occurredAt: now,
+          commandId: CommandId.make(`cmd-parent-message-replay-${index}`),
+          causationEventId: null,
+          correlationId: CommandId.make(`cmd-parent-message-replay-${index}`),
+          metadata: {},
+          payload: {
+            threadId: parentThreadId,
+            messageId: MessageId.make(`message-parent-replay-${index}`),
+            role: "user",
+            text: `parent message ${index}`,
+            turnId: null,
+            streaming: false,
+            createdAt: now,
+            updatedAt: now,
+          },
+        });
+      }
+      yield* eventStore.append({
+        type: "thread.turn-start-requested",
+        eventId: EventId.make("evt-parent-later-fork-replay"),
+        aggregateKind: "thread",
+        aggregateId: parentThreadId,
+        occurredAt: now,
+        commandId: CommandId.make("cmd-parent-later-fork-replay"),
+        causationEventId: null,
+        correlationId: CommandId.make("cmd-parent-later-fork-replay"),
+        metadata: {},
+        payload: {
+          threadId: parentThreadId,
+          messageId: MessageId.make("message-parent-replay-2"),
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          forkFromThreadId: sideChatThreadId,
+          createdAt: now,
+        },
+      });
+
+      yield* projectionPipeline.bootstrap;
+      yield* sql`DELETE FROM projection_threads`;
+      yield* sql`
+        UPDATE projection_state
+        SET last_applied_sequence = 0
+        WHERE projector = ${ORCHESTRATION_PROJECTOR_NAMES.threads}
+      `;
+      yield* projectionPipeline.bootstrap;
+
+      const rows = yield* sql<{
+        readonly threadId: string;
+        readonly sideChatParentThreadId: string | null;
+      }>`
+        SELECT
+          thread_id AS "threadId",
+          side_chat_parent_thread_id AS "sideChatParentThreadId"
+        FROM projection_threads
+        WHERE thread_id IN (${sideChatThreadId}, ${parentThreadId})
+        ORDER BY thread_id
+      `;
+      assert.deepEqual(rows, [
+        { threadId: parentThreadId, sideChatParentThreadId: null },
+        { threadId: sideChatThreadId, sideChatParentThreadId: parentThreadId },
+      ]);
+    }),
+  );
 });
 
 it.layer(Layer.fresh(makeProjectionPipelinePrefixedTestLayer("t3-base-")))(

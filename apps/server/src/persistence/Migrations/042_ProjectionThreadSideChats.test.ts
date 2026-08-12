@@ -52,6 +52,44 @@ layer("042_ProjectionThreadSideChats", (it) => {
         )
       `;
       yield* sql`
+        INSERT INTO projection_threads (
+          thread_id,
+          project_id,
+          title,
+          model_selection_json,
+          runtime_mode,
+          interaction_mode,
+          branch,
+          worktree_path,
+          latest_turn_id,
+          created_at,
+          updated_at,
+          latest_user_message_at,
+          pending_approval_count,
+          pending_user_input_count,
+          has_actionable_proposed_plan,
+          deleted_at
+        ) SELECT
+          'ordinary-thread-1',
+          project_id,
+          'Ordinary thread',
+          model_selection_json,
+          runtime_mode,
+          interaction_mode,
+          branch,
+          worktree_path,
+          latest_turn_id,
+          created_at,
+          updated_at,
+          latest_user_message_at,
+          pending_approval_count,
+          pending_user_input_count,
+          has_actionable_proposed_plan,
+          deleted_at
+        FROM projection_threads
+        WHERE thread_id = 'side-chat-1'
+      `;
+      yield* sql`
         INSERT INTO orchestration_events (
           event_id,
           aggregate_kind,
@@ -74,15 +112,59 @@ layer("042_ProjectionThreadSideChats", (it) => {
           '{}'
         )
       `;
+      yield* sql`
+        INSERT INTO orchestration_events (
+          event_id,
+          aggregate_kind,
+          stream_id,
+          stream_version,
+          event_type,
+          occurred_at,
+          actor_kind,
+          payload_json,
+          metadata_json
+        ) VALUES
+          (
+            'event-ordinary-first-turn-start',
+            'thread',
+            'ordinary-thread-1',
+            1,
+            'thread.turn-start-requested',
+            '2026-08-11T00:00:01.000Z',
+            'user',
+            '{"threadId":"ordinary-thread-1"}',
+            '{}'
+          ),
+          (
+            'event-ordinary-later-fork',
+            'thread',
+            'ordinary-thread-1',
+            2,
+            'thread.turn-start-requested',
+            '2026-08-11T00:00:02.000Z',
+            'user',
+            '{"threadId":"ordinary-thread-1","forkFromThreadId":"unrelated-thread"}',
+            '{}'
+          )
+      `;
 
       yield* runMigrations({ toMigrationInclusive: 42 });
 
-      const rows = yield* sql<{ readonly sideChatParentThreadId: string | null }>`
-        SELECT side_chat_parent_thread_id AS "sideChatParentThreadId"
+      const rows = yield* sql<{
+        readonly threadId: string;
+        readonly sideChatParentThreadId: string | null;
+      }>`
+        SELECT
+          thread_id AS "threadId",
+          side_chat_parent_thread_id AS "sideChatParentThreadId"
         FROM projection_threads
-        WHERE thread_id = 'side-chat-1'
+        WHERE thread_id IN ('side-chat-1', 'ordinary-thread-1')
+        ORDER BY thread_id
       `;
-      assert.strictEqual(rows[0]?.sideChatParentThreadId, "thread-parent");
+      assert.deepStrictEqual(rows, [
+        { threadId: "ordinary-thread-1", sideChatParentThreadId: null },
+        { threadId: "side-chat-1", sideChatParentThreadId: "thread-parent" },
+      ]);
     }),
   );
 });
