@@ -30,6 +30,8 @@ export interface ProviderCommandReactorShape {
    * Intended for test use to replace timing-sensitive sleeps.
    */
   readonly drain: Effect.Effect<void>;
+
+  readonly turnStartWorkerCount: Effect.Effect<number>;
 }
 
 /**

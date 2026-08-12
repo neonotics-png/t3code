@@ -602,6 +602,7 @@ describe("ProviderCommandReactor", () => {
       runtimeSessions,
       stateDir,
       drain,
+      turnStartWorkerCount: () => runtime!.runPromise(reactor.turnStartWorkerCount),
       runEffect,
       get titleRegenerationCompletionDispatchAttempts() {
         return titleRegenerationCompletionDispatchAttempts;
@@ -647,6 +648,34 @@ describe("ProviderCommandReactor", () => {
     expect(thread?.session?.threadId).toBe("thread-1");
     expect(thread?.session?.status).toBe("starting");
     expect(thread?.session?.runtimeMode).toBe("approval-required");
+  });
+
+  it("reuses one per-thread worker across repeated idle bursts", async () => {
+    const harness = await createHarness();
+    const threadId = ThreadId.make("thread-1");
+
+    for (const index of [1, 2, 3]) {
+      await harness.runEffect(
+        harness.engine.dispatch({
+          type: "thread.turn.start",
+          commandId: CommandId.make(`cmd-turn-worker-reuse-${index}`),
+          threadId,
+          message: {
+            messageId: asMessageId(`user-message-worker-reuse-${index}`),
+            role: "user",
+            text: `worker reuse ${index}`,
+            attachments: [],
+          },
+          interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+          runtimeMode: "approval-required",
+          createdAt: `2026-01-01T00:00:0${index}.000Z`,
+        }),
+      );
+      await harness.drain();
+      expect(await harness.turnStartWorkerCount()).toBe(1);
+    }
+
+    expect(harness.sendTurn).toHaveBeenCalledTimes(3);
   });
 
   it("forks a side-chat provider session before sending its first turn", async () => {

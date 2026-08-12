@@ -44,6 +44,7 @@ describe("OrchestrationReactor", () => {
               return Effect.void;
             },
             drain: Effect.void,
+            turnStartWorkerCount: Effect.succeed(0),
           }),
         ),
         Layer.provideMerge(

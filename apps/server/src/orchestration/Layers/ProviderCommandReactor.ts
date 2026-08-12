@@ -1430,11 +1430,7 @@ const make = Effect.gen(function* () {
         });
       }),
     );
-  type TurnStartWorkerEntry = {
-    readonly worker: DrainableWorker<TurnStartRequestedEvent>;
-    outstanding: number;
-  };
-  const turnStartWorkers = new Map<ThreadId, TurnStartWorkerEntry>();
+  const turnStartWorkers = new Map<ThreadId, DrainableWorker<TurnStartRequestedEvent>>();
   const turnStartWorkersGuard = yield* Semaphore.make(1);
   const enqueueTurnStart = Effect.fn("enqueueTurnStart")(function* (
     event: TurnStartRequestedEvent,
@@ -1443,27 +1439,11 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const existing = turnStartWorkers.get(event.payload.threadId);
         if (existing !== undefined) {
-          existing.outstanding += 1;
-          yield* existing.worker.enqueue(event);
+          yield* existing.enqueue(event);
           return;
         }
-        let entry: TurnStartWorkerEntry;
-        const worker = yield* makeDrainableWorker((nextEvent: TurnStartRequestedEvent) =>
-          processTurnStartRequestedSafely(nextEvent).pipe(
-            Effect.ensuring(
-              turnStartWorkersGuard.withPermits(1)(
-                Effect.sync(() => {
-                  entry.outstanding -= 1;
-                  if (entry.outstanding === 0) {
-                    turnStartWorkers.delete(nextEvent.payload.threadId);
-                  }
-                }),
-              ),
-            ),
-          ),
-        );
-        entry = { worker, outstanding: 1 };
-        turnStartWorkers.set(event.payload.threadId, entry);
+        const worker = yield* makeDrainableWorker(processTurnStartRequestedSafely);
+        turnStartWorkers.set(event.payload.threadId, worker);
         yield* worker.enqueue(event);
       }),
     );
@@ -1654,13 +1634,14 @@ const make = Effect.gen(function* () {
       yield* worker.drain;
       yield* Effect.forEach(
         turnStartWorkers.values(),
-        (turnStartWorker) => turnStartWorker.worker.drain,
+        (turnStartWorker) => turnStartWorker.drain,
         {
           concurrency: "unbounded",
         },
       );
       yield* threadTitleRegenerationWorker.drain;
     }),
+    turnStartWorkerCount: Effect.sync(() => turnStartWorkers.size),
   } satisfies ProviderCommandReactorShape;
 });
 
